@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 脆弱性を非公開で報告する
+    url: https://github.com/uedworks/goose-parade/security
+    about: 公開の Issue には書かず、Report a vulnerability を選んでください。

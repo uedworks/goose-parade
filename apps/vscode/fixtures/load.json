@@ -1,0 +1,7 @@
+{
+  "filename": "load.parquet",
+  "rowCount": 1048576,
+  "rowGroupSize": 65536,
+  "previewLimit": 100,
+  "cancelAfterMs": 100
+}

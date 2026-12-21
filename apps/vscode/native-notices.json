@@ -1,0 +1,14 @@
+{
+  "version": "2.0.1-r.1",
+  "noticeSha256": "96b0e58f6fdb39cf1ad289b2c0d6ba3667a86c01b51c0e9ea78d96dcdeb33005",
+  "binarySha256": {
+    "darwin-arm64": {
+      "duckdb.node": "70629278fdce9d634cc57124a825ac693640728ad1d04c4c5adcfcd1856c8aa9",
+      "libduckdb.dylib": "3a6cdbca6264639ac578f0a7ec34cc5548f4fe2094e6270c8292ca8c8e86a57f"
+    },
+    "win32-x64": {
+      "duckdb.node": "16ff67b6db05101508305f0031a3ccd66d54592bc1371b04ca48c10a2823ece0",
+      "duckdb.dll": "b20c708edfa245f313701d2a97be5c04d4c8fa1a12ae685d0db5f354fcff665d"
+    }
+  }
+}

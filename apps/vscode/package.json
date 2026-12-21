@@ -1,0 +1,136 @@
+{
+  "name": "goose-parade",
+  "displayName": "GOOSE PARADE",
+  "description": "View, query, convert and edit local Parquet and CSV files. Save changes to a new copy.",
+  "version": "0.12.1",
+  "publisher": "uedworks",
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "icon": "media/icon.png",
+  "main": "./extension.cjs",
+  "files": [
+    "extension.cjs",
+    "clipboard.cjs",
+    "agent-settings.cjs",
+    "codex.cjs",
+    "request-files.cjs",
+    "csv.cjs",
+    "spreadsheet.cjs",
+    "save-file.cjs",
+    "scratch.cjs",
+    "inspection.cjs",
+    "report.cjs",
+    "reader.cjs",
+    "encoding.cjs",
+    "convert.cjs",
+    "parquet-edit.cjs",
+    "csv-edit.cjs",
+    "edit-copy.cjs",
+    "sources.cjs",
+    "sql-policy.cjs",
+    "media/**",
+    "runtime/duckdb.cjs",
+    "runtime/node_modules/**",
+    "THIRD_PARTY_NOTICES.txt",
+    "NATIVE_NOTICES.txt",
+    "LICENSE.txt"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "GOOSE PARADE",
+      "properties": {
+        "goose-parade.agentIntegration": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "SQL 作成の依頼文の生成・コピー・保存、エージェントへの添付と SQL の取り込みを有効にします。オフのときは関連する操作を表示しません。Enable SQL request drafting, copying, saving, agent attachment and SQL import. Hide all request controls when off."
+        },
+        "goose-parade.agentProvider": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["codex"],
+          "enumItemLabels": ["Codex"],
+          "default": "codex",
+          "description": "SQL 作成の依頼先にする拡張機能を選びます。Choose the extension to receive SQL requests."
+        },
+        "goose-parade.language": {
+          "type": "string",
+          "enum": ["ja", "en"],
+          "enumItemLabels": ["日本語", "English"],
+          "default": "ja",
+          "description": "表示言語を選びます。変更は次に開く GOOSE PARADE の画面から反映されます。Display language for newly opened GOOSE PARADE editors."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "goose-parade.openSql",
+        "title": "GOOSE PARADE で SQL を開く",
+        "category": "GOOSE PARADE"
+      },
+      {
+        "command": "goose-parade.openSqlEnglish",
+        "title": "Open SQL in GOOSE PARADE",
+        "category": "GOOSE PARADE"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "goose-parade.openSql", "when": "config.goose-parade.language != en" },
+        { "command": "goose-parade.openSqlEnglish", "when": "config.goose-parade.language == en" }
+      ],
+      "explorer/context": [
+        {
+          "command": "goose-parade.openSql",
+          "when": "config.goose-parade.language != en && resourceScheme == file && resourceExtname =~ /\\.(parquet|csv)$/i && !explorerResourceIsFolder",
+          "group": "navigation@5"
+        },
+        {
+          "command": "goose-parade.openSqlEnglish",
+          "when": "config.goose-parade.language == en && resourceScheme == file && resourceExtname =~ /\\.(parquet|csv)$/i && !explorerResourceIsFolder",
+          "group": "navigation@5"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "goose-parade.parquet",
+        "displayName": "GOOSE PARADE",
+        "selector": [{ "filenamePattern": "*.parquet" }],
+        "priority": "default"
+      },
+      {
+        "viewType": "goose-parade.csv",
+        "displayName": "GOOSE PARADE",
+        "selector": [{ "filenamePattern": "*.[cC][sS][vV]" }],
+        "priority": "option"
+      }
+    ]
+  },
+  "scripts": {
+    "package:mac": "node package-vsix.mjs darwin-arm64",
+    "test": "node --test --test-concurrency=1 test/*.test.cjs test/*.test.mjs",
+    "audit:vsix": "node audit-vsix.mjs",
+    "check:vsix": "node check-vsix.mjs",
+    "check:network": "node check-network.mjs"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "2.0.1-r.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "playwright-core": "1.65.2",
+    "yauzl": "3.4.0",
+    "yazl": "2.5.1"
+  }
+}

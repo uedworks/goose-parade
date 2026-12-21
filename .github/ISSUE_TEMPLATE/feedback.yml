@@ -1,0 +1,37 @@
+name: 機能要望・使用事例を伝える
+description: 改善してほしい操作や役に立った使い方を共有する
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **この投稿は公開されます。** 脆弱性の疑いがある場合は、ここに詳細を書かず [Security](https://github.com/uedworks/goose-parade/security) から非公開で報告してください。
+        実データ、個人情報、ファイル名やパス、認証情報、業務で使った SQL を含めないでください。画像・ログも同様です。
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 投稿の種類
+      options:
+        - 機能要望
+        - 使用事例
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: どんな作業に使いますか？
+      description: 架空の例で、目的と今の操作を教えてください。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 改善してほしい点、または役に立った点
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公開前の確認
+      options:
+        - label: タイトル、本文、添付に非公開の情報が含まれていないことを確認しました。
+          required: true

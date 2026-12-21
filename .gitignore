@@ -1,0 +1,12 @@
+node_modules/
+.pnpm-store/
+/.local/
+/.goose-parade/
+*.log
+*.parquet
+*.csv
+*.vsix
+.env
+.env.*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.parquet binary !eol
+*.parq binary !eol
+*.vsix binary !eol
