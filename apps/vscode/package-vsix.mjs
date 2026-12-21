@@ -22,7 +22,7 @@ async function build(plan) {
     const archive = join(scratch, name);
     try {
       await promisify(execFile)(process.execPath, [
-        vsce, 'package', '--target', target, '--out', archive, '--no-dependencies', '--allow-missing-repository',
+        vsce, 'package', '--target', target, '--out', archive, '--no-dependencies',
       ], { cwd: stage });
     } catch {
       throw new AuditError('vsce package failed. Check manifest, README and staged files.');

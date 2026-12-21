@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { copyFile, mkdir, mkdtemp, rename, rm, symlink } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
@@ -15,6 +15,22 @@ const populated = uri(join(fixtures, 'multiple-row-groups.parquet'));
 const empty = uri(join(fixtures, 'empty.parquet'));
 const signal = () => new AbortController().signal;
 const execute = (sources, sql) => runSql(sources, signal(), sql);
+
+test('README walkthrough keeps leading zeros and reproduces the illustrated city totals', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'goose-parade-orders-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const guide = await readFile(join(__dirname, '../README.md'), 'utf8');
+  const csv = guide.match(/```csv\n([\s\S]*?)```/)[1];
+  const sql = guide.match(/```sql\n([\s\S]*?)```/)[1];
+  const orders = join(folder, 'orders.csv');
+  await writeFile(orders, csv);
+  const sources = new Sources(false, folder);
+  await sources.add([uri(orders)]);
+  const data = await readData(sources.items[0], signal(), '0');
+  assert.equal(data.rows[0][0], '001');
+  assert.deepEqual((await execute(sources, sql)).rows,
+    [['Tokyo', '19600'], ['Kyoto', '15200'], ['Fukuoka', '11200']]);
+});
 
 async function pair(t) {
   const folder = await mkdtemp(join(tmpdir(), 'goose-parade-sources-'));

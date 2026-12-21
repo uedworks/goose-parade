@@ -1,7 +1,7 @@
 {
   "name": "goose-parade",
   "displayName": "GOOSE PARADE",
-  "description": "View, query, convert and edit local Parquet and CSV files. Save changes to a new copy.",
+  "description": "View and edit Parquet and CSV files offline. Filter rows, run SQL queries, and save changes to a new file.",
   "version": "0.12.1",
   "publisher": "uedworks",
   "license": "SEE LICENSE IN LICENSE.txt",
@@ -10,7 +10,17 @@
   "engines": {
     "vscode": "^1.150.0"
   },
-  "categories": ["Other"],
+  "categories": ["Data Science"],
+  "keywords": [
+    "parquet", "csv", "sql", "parquet viewer", "csv viewer", "parquet editor", "csv editor",
+    "parquet to csv", "csv to parquet", "spreadsheet", "data profiling", "offline"
+  ],
+  "preview": true,
+  "galleryBanner": { "color": "#0c0f10", "theme": "dark" },
+  "homepage": "https://uedworks.com/goose-parade",
+  "repository": { "type": "git", "url": "https://github.com/uedworks/goose-parade.git" },
+  "bugs": { "url": "https://github.com/uedworks/goose-parade/issues" },
+  "qna": "https://uedworks.com/goose-parade/faq",
   "extensionKind": ["ui"],
   "capabilities": {
     "untrustedWorkspaces": { "supported": true },

@@ -6,21 +6,20 @@ UEDWORKS · Public Beta · `uedworks.goose-parade`
 
 ## インストールと更新
 
-**v0.12.1 の配布対象は macOS（Apple Silicon）のみです。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。macOS 15.7.9、VS Code 1.151.1 で導入と初回閲覧を確認しました。
+**v0.12.1 は macOS（Apple Silicon）と Windows 11（x64）に対応しています。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。
 
-1. [UEDWORKS の GitHub Releases](https://github.com/uedworks/goose-parade/releases) で、対象の版と配布停止の告知がないことを確認します。v0.12.1 の添付ファイルは `goose-parade-0.12.1-darwin-arm64.vsix` です。
-2. ダウンロード先で次のコマンドを実行し、表示された SHA-256 とリリース本文の値を照合します。値が異なる場合はインストールを中止してください。
-
-   ```sh
-   shasum -a 256 goose-parade-0.12.1-darwin-arm64.vsix
-   ```
-
+1. [UEDWORKS の GitHub Releases](https://github.com/uedworks/goose-parade/releases) で、対象の版と配布停止の告知がないことを確認し、環境に合うファイルを取得します。
+   - macOS（Apple Silicon）用 `goose-parade-0.12.1-darwin-arm64.vsix`
+   - Windows 11（x64）用 `goose-parade-0.12.1-win32-x64.vsix`
+2. ダウンロード先でリリース本文にある OS 別のコマンドを実行し、表示された SHA-256 と本文の値を照合します。値が異なる場合はインストールを中止してください。
 3. VS Code で「拡張機能」→「…」→「VSIX からのインストール」を選び、取得したファイルを指定します。
 4. 拡張機能で `@id:uedworks.goose-parade` を検索し、バージョンを確認します。
 
 更新時は編集内容を保存してから、新しい版のファイル名と SHA-256 で同じ手順を繰り返します。拡張自体は更新確認の通信を行いません。
 
 ## 最初の操作
+
+[画像付きの操作ガイド](https://github.com/uedworks/goose-parade/blob/main/apps/vscode/README.md)では、4 件の注文を都市別に集計する例を CSV と SQL 付きで紹介しています。
 
 **信頼できる提供元のファイルだけを開き、重要なデータは事前にバックアップしてください。**
 
@@ -43,6 +42,8 @@ UEDWORKS · Public Beta · `uedworks.goose-parade`
 このリポジトリにはリリースごとのソースを掲載します。現在は外部からのプルリクエストや個別サポートに対応していません。修正時期や継続的な更新はお約束できません。
 
 ## 設計
+
+VS Code で拡張機能の詳細を開くと、VS Code が GitHub（`raw.githubusercontent.com`）からその版の表紙とデモ GIF を取得します。画像の読み込みに、開いたデータやそのパスは使いません。オフラインでも本文と操作例を読めます。
 
 `apps/vscode` に拡張本体とテストがあります。`extension.cjs` が VS Code のファイル選択と保存先を管理し、`media/` の Webview が表と操作画面を表示します。`reader.cjs` は選択済みのデータを DuckDB で読みます。`sql-policy.cjs` が構文木を検査し、許可した読み取り操作だけを実行します。
 
@@ -82,8 +83,6 @@ node apps/vscode/check-vsix.mjs
 ```
 
 ### 開発者向けの追加検証（Windows x64）
-
-Windows 版は今回の配布対象外です。以下はソースから別途検証する場合の手順です。
 
 Windows の一時領域には固定 NTFS と Windows PowerShell 5.1、保存先にはハードリンク対応が必要です。Windows 実機では依存を導入して合成データを生成した後、`node --test apps/vscode/test/windows-input.test.cjs apps/vscode/test/save-safety.test.cjs apps/vscode/test/windows-storage.test.cjs` で保存と権限を検査できます。ACL の変更は合成データ用に作った試験フォルダー内に限ります。試験用の親フォルダーの権限で処理が止まる場合は、試験プロセスの TEMP と TMP だけを本人専用のテスト用フォルダーに変更してください。
 

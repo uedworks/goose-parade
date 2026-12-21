@@ -28,6 +28,24 @@ const scripts = {
   'detect-libc': 'f9026dcfa69aec79c762cc65ca4b5a1bba433f8df2ad0ad843c2976fc8b86c6b',
 };
 const iconHash = '5b29a0f91f99751fee96dffc95f23edec6f31d528bf933d8f64af22933408922';
+// Documentation only. Publish the reviewed artwork alongside the tagged source.
+export const readmeImages = {
+  'readme/cover.png': '3780e4841a7be2685067cebddb93d2a8e23bd33a1971de3920c7a92ad20b076b',
+  'readme/orders.gif': 'a7956ba30a6b395b72dafffd9c4afe713849721b8515157c71b6c8c23faa08d1',
+};
+
+export function packagedReadme(source, version) {
+  // Local Markdown previews use relative paths. VS Code Details requires HTTPS.
+  const base = 'https://raw.githubusercontent.com/uedworks/goose-parade/v' + version + '/apps/vscode/';
+  const remaining = new Set(Object.keys(readmeImages));
+  const text = source.toString('utf8').replace(/(!\[[^\]\n]*\]\()([^)]+)\)/g, (_, prefix, path) => {
+    check(remaining.delete(path), 'Unexpected README image');
+    return prefix + base + path + ')';
+  });
+  check(!remaining.size && !/<(?:img|picture|video|audio)\b|!\[[^\]\n]*\](?!\()/.test(text),
+    'Review README media');
+  return Buffer.from(text);
+}
 
 // Only report fixed labels. Paths, matched values and the original exceptions may be sensitive.
 export class AuditError extends Error {}
@@ -52,10 +70,20 @@ export async function contents(target) {
     manifest.displayName === 'GOOSE PARADE' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'Unexpected extension identity or version');
   for (const key of ['private', 'packageManager', 'scripts', 'dependencies', 'devDependencies']) delete manifest[key];
   const publicKeys = new Set(['name', 'displayName', 'description', 'version', 'publisher', 'license', 'engines',
-    'categories', 'extensionKind', 'capabilities', 'icon', 'main', 'files', 'contributes']);
+    'categories', 'keywords', 'preview', 'galleryBanner', 'homepage', 'repository', 'bugs', 'qna',
+    'extensionKind', 'capabilities', 'icon', 'main', 'files', 'contributes']);
   check(Object.keys(manifest).every((key) => publicKeys.has(key)), 'Review new extension manifest fields');
+  const site = 'https://uedworks.com/goose-parade';
+  const repo = 'https://github.com/uedworks/goose-parade';
+  check(manifest.homepage === site && manifest.qna === site + '/faq' &&
+    manifest.repository?.url === repo + '.git' && manifest.bugs?.url === repo + '/issues',
+    'Review public Marketplace links');
   const files = new Map([['package.json', json(manifest)]]);
   for (const name of sources) files.set(name, await file(join(root, name)));
+  for (const [name, hash] of Object.entries(readmeImages)) {
+    check(sha256(await file(join(root, name))) === hash, 'Review README artwork');
+  }
+  files.set('README.md', packagedReadme(files.get('README.md'), manifest.version));
   check(sha256(files.get('media/icon.png')) === iconHash, 'Review icon and PNG metadata');
   check(sha256(files.get('NATIVE_NOTICES.txt')) === reviewed.noticeSha256, 'Review NATIVE_NOTICES.txt and native-notices.json');
 

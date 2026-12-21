@@ -1,14 +1,42 @@
 // Packaging-only tests use synthetic ZIPs. They never run inside the installed extension.
 import assert from 'node:assert/strict';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
 import { ZipFile } from 'yazl';
 import { auditVsix } from '../audit-vsix.mjs';
-import { sha256 } from '../vsix-contents.mjs';
+import { packagedReadme, sha256 } from '../vsix-contents.mjs';
+
+test('Marketplace and README direct readers to the public help and reporting pages', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const source = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  const readme = packagedReadme(source, pkg.version).toString();
+  const links = Array.from(readme.matchAll(/(?<!!)\[[^\]\n]*\]\(([^)]+)\)/g), m => m[1]);
+  const site = 'https://uedworks.com/goose-parade';
+  const repo = 'https://github.com/uedworks/goose-parade';
+  assert.equal(pkg.homepage, site);
+  assert.equal(pkg.qna, site + '/faq');
+  assert.equal(pkg.bugs.url, repo + '/issues');
+  assert.equal(pkg.repository.url, repo + '.git');
+  assert.deepEqual(links.sort(), [
+    site + '/guide', pkg.qna, site + '/guide?lang=en', pkg.qna + '?lang=en',
+    repo + '/releases', pkg.bugs.url + '/new/choose', repo + '/security',
+  ].sort());
+});
+
+test('README images use the public release tag and leave other links intact', async () => {
+  const source = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  const base = 'https://raw.githubusercontent.com/uedworks/goose-parade/v1.2.3/apps/vscode/readme/';
+  const built = packagedReadme(source, '1.2.3').toString();
+  assert.deepEqual(Array.from(built.matchAll(/!\[.*?\]\((.+?)\)/g), m => m[1]),
+    [base + 'cover.png', base + 'orders.gif']);
+  assert.equal(built.replaceAll(base, 'readme/'), source);
+  assert.throws(() => packagedReadme(source + '![extra](https://example.org/a.png)', '1.2.3'), /Unexpected README image/);
+  assert.throws(() => packagedReadme(source.replace(/^!.*\n/, ''), '1.2.3'), /Review README media/);
+});
 
 const manifest = { name: 'goose-parade', publisher: 'uedworks', displayName: 'GOOSE PARADE', version: '1.2.3' };
 const plan = {
