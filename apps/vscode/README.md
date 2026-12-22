@@ -124,4 +124,4 @@ GOOSE PARADE は端末内で処理し、外部通信や利用状況の送信を�
 
 公開の Issue には架空のデータを使い、実データ・業務の SQL・パス・認証情報を含めないでください。脆弱性は **Report a vulnerability** から非公開で報告してください。
 
-**MIT License** · 自作コード、README の図版、同梱アイコンが対象です。VSIX の `extension/` に `LICENSE.txt`、`THIRD_PARTY_NOTICES.txt`、`NATIVE_NOTICES.txt` を収録しています。
+**MIT License** · 自作コード、README の図版、アヒルのアイコン、GOOSE PARADE の文字ロゴが対象です。VSIX の `extension/` に `LICENSE.txt`、`THIRD_PARTY_NOTICES.txt`、`NATIVE_NOTICES.txt` を収録しています。

@@ -1,4 +1,5 @@
 const { randomBytes } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 const { Sources } = require('./sources.cjs');
 const { basename, dirname, join } = require('node:path');
 const vscode = require('vscode');
@@ -28,6 +29,7 @@ function currentMessages() {
 }
 
 const timeoutMs = 20_000;
+const wordmark = readFileSync(join(__dirname, 'media', 'goose-parade.svg'), 'utf8');
 
 function chooseFiles(ui) {
   return vscode.window.showOpenDialog({
@@ -651,9 +653,9 @@ class DataEditor {
     </div>
   </dialog>
   <div class="masthead">
-    <div class="brand">
-      <svg viewBox="0 0 36 30" aria-hidden="true" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" fill="none"><path d="M28 11L30 7L34 9Z" fill="currentColor" stroke="none"/><path d="M2 10l15 4 2-9 6-3 5 5 4 2-6 2-2 11-7 5H9L2 10Z"/><path d="m2 10 17 17-2-13 9 8M17 14l11-3M28 11l2-4"/><circle cx="25.3" cy="6.6" r="1" stroke="none" fill="currentColor"/></svg>
-      <span>GOOSE PARADE</span>
+    <div class="brand" role="img" aria-label="GOOSE PARADE">
+      <svg class="duck" viewBox="0 0 36 30" aria-hidden="true" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" fill="none"><path d="M28 11L30 7L34 9Z" fill="currentColor" stroke="none"/><path d="M2 10l15 4 2-9 6-3 5 5 4 2-6 2-2 11-7 5H9L2 10Z"/><path d="m2 10 17 17-2-13 9 8M17 14l11-3M28 11l2-4"/><circle cx="25.3" cy="6.6" r="1" stroke="none" fill="currentColor"/></svg>
+      ${wordmark}
     </div>
     <div class="output-options">
       <span id="output-note" title="${ui.privacy}">${ui.syncNote}</span>

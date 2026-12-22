@@ -11,7 +11,7 @@ body:
     attributes:
       label: 利用環境
       description: GOOSE PARADE と VS Code のバージョン、OS のバージョン、CPU の種類を記入してください。
-      placeholder: GOOSE PARADE 0.12.1、VS Code 1.151.1、macOS 15.7.9、Apple Silicon
+      placeholder: GOOSE PARADE 0.12.2、VS Code 1.151.1、macOS 15.7.9、Apple Silicon
     validations:
       required: true
   - type: textarea

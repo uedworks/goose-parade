@@ -6,16 +6,18 @@ UEDWORKS · Public Beta · `uedworks.goose-parade`
 
 ## インストールと更新
 
-**v0.12.1 は macOS（Apple Silicon）と Windows 11（x64）に対応しています。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。
+**v0.12.2 は macOS（Apple Silicon）と Windows 11（x64）に対応しています。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。
+
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=uedworks.goose-parade) から導入できます。更新前に編集中のファイルを保存してください。オフライン環境に持ち込む場合やファイルを照合する場合は、以下の手順で VSIX を使います。
 
 1. [UEDWORKS の GitHub Releases](https://github.com/uedworks/goose-parade/releases) で、対象の版と配布停止の告知がないことを確認し、環境に合うファイルを取得します。
-   - macOS（Apple Silicon）用 `goose-parade-0.12.1-darwin-arm64.vsix`
-   - Windows 11（x64）用 `goose-parade-0.12.1-win32-x64.vsix`
+   - macOS（Apple Silicon）用 `goose-parade-0.12.2-darwin-arm64.vsix`
+   - Windows 11（x64）用 `goose-parade-0.12.2-win32-x64.vsix`
 2. ダウンロード先でリリース本文にある OS 別のコマンドを実行し、表示された SHA-256 と本文の値を照合します。値が異なる場合はインストールを中止してください。
 3. VS Code で「拡張機能」→「…」→「VSIX からのインストール」を選び、取得したファイルを指定します。
 4. 拡張機能で `@id:uedworks.goose-parade` を検索し、バージョンを確認します。
 
-更新時は編集内容を保存してから、新しい版のファイル名と SHA-256 で同じ手順を繰り返します。拡張自体は更新確認の通信を行いません。
+VSIX で手動更新するときも、新しい版のファイル名と SHA-256 で同じ手順を繰り返します。拡張自体は更新確認の通信を行いません。
 
 ## 最初の操作
 
@@ -96,6 +98,6 @@ node apps/vscode/audit-vsix.mjs win32-x64
 
 ## ライセンス
 
-自作コード、テスト、ビルドスクリプト、拡張に同梱するアイコンには MIT License を適用します。ルートの `LICENSE` と `apps/vscode/LICENSE.txt` は同じ内容です。第三者のソフトウェアはそれぞれの条件に従います。
+自作コード、テスト、ビルドスクリプト、アヒルのアイコン、GOOSE PARADE の文字ロゴ（`apps/vscode/media/goose-parade.svg`）には MIT License を適用します。文字ロゴは Chakra Petch Light で作成した SVG です。フォント本体は同梱していません。ルートの `LICENSE` と `apps/vscode/LICENSE.txt` は同じ内容です。第三者のソフトウェアはそれぞれの条件に従います。
 
 `apps/vscode/NATIVE_NOTICES.txt` はネイティブバイナリの追加通知です。`apps/vscode/native-notices.json` に記録した版と SHA-256 をビルド時に照合します。VSIX の `extension/THIRD_PARTY_NOTICES.txt` から各ライセンスと追加通知を確認できます。

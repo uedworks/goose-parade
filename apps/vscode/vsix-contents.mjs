@@ -13,7 +13,7 @@ export const sources = [
   'extension.cjs', 'agent-settings.cjs', 'codex.cjs', 'request-files.cjs', 'reader.cjs', 'encoding.cjs',
   'convert.cjs', 'parquet-edit.cjs', 'csv-edit.cjs', 'edit-copy.cjs', 'sources.cjs', 'sql-policy.cjs',
   'clipboard.cjs', 'csv.cjs', 'spreadsheet.cjs', 'save-file.cjs', 'scratch.cjs', 'inspection.cjs', 'report.cjs',
-  'README.md', 'LICENSE.txt', 'NATIVE_NOTICES.txt', 'runtime/duckdb.cjs', 'media/icon.png',
+  'README.md', 'LICENSE.txt', 'NATIVE_NOTICES.txt', 'runtime/duckdb.cjs', 'media/icon.png', 'media/goose-parade.svg',
   'media/messages.js', 'media/column-completion.js', 'media/sql-context.js', 'media/sql-hints.js',
   'media/preview.css', 'media/preview.js', 'media/cell-editor.js', 'media/sql-editor.js',
   'media/sql-request.js', 'media/source-menu.js', 'media/inspection-view.js', 'media/virtual-rows.js',
@@ -28,6 +28,7 @@ const scripts = {
   'detect-libc': 'f9026dcfa69aec79c762cc65ca4b5a1bba433f8df2ad0ad843c2976fc8b86c6b',
 };
 const iconHash = '5b29a0f91f99751fee96dffc95f23edec6f31d528bf933d8f64af22933408922';
+const wordmarkHash = '3563921a295413f181e540481a6ccdaddd5f51f152aadae4c3f418d0451a5e8e';
 // Documentation only. Publish the reviewed artwork alongside the tagged source.
 export const readmeImages = {
   'readme/cover.png': '3780e4841a7be2685067cebddb93d2a8e23bd33a1971de3920c7a92ad20b076b',
@@ -70,7 +71,7 @@ export async function contents(target) {
     manifest.displayName === 'GOOSE PARADE' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'Unexpected extension identity or version');
   for (const key of ['private', 'packageManager', 'scripts', 'dependencies', 'devDependencies']) delete manifest[key];
   const publicKeys = new Set(['name', 'displayName', 'description', 'version', 'publisher', 'license', 'engines',
-    'categories', 'keywords', 'preview', 'galleryBanner', 'homepage', 'repository', 'bugs', 'qna',
+    'categories', 'keywords', 'galleryBanner', 'homepage', 'repository', 'bugs', 'qna',
     'extensionKind', 'capabilities', 'icon', 'main', 'files', 'contributes']);
   check(Object.keys(manifest).every((key) => publicKeys.has(key)), 'Review new extension manifest fields');
   const site = 'https://uedworks.com/goose-parade';
@@ -85,6 +86,7 @@ export async function contents(target) {
   }
   files.set('README.md', packagedReadme(files.get('README.md'), manifest.version));
   check(sha256(files.get('media/icon.png')) === iconHash, 'Review icon and PNG metadata');
+  check(sha256(files.get('media/goose-parade.svg')) === wordmarkHash, 'Review inline wordmark SVG');
   check(sha256(files.get('NATIVE_NOTICES.txt')) === reviewed.noticeSha256, 'Review NATIVE_NOTICES.txt and native-notices.json');
 
   const api = createRequire(import.meta.url).resolve('@duckdb/node-api/package.json');

@@ -17,6 +17,8 @@ test('Marketplace and README direct readers to the public help and reporting pag
   const links = Array.from(readme.matchAll(/(?<!!)\[[^\]\n]*\]\(([^)]+)\)/g), m => m[1]);
   const site = 'https://uedworks.com/goose-parade';
   const repo = 'https://github.com/uedworks/goose-parade';
+  assert.equal(pkg.preview, undefined);
+  assert.ok(readme.includes('PUBLIC BETA'));
   assert.equal(pkg.homepage, site);
   assert.equal(pkg.qna, site + '/faq');
   assert.equal(pkg.bugs.url, repo + '/issues');
@@ -51,7 +53,7 @@ const plan = {
 };
 const entries = [
   ['extension.vsixmanifest', '<Identity Id="goose-parade" Publisher="uedworks" TargetPlatform="win32-x64" Version="1.2.3"/>' +
-    '<DisplayName>GOOSE PARADE</DisplayName><License>extension/LICENSE.txt</License>'],
+    '<DisplayName>GOOSE PARADE</DisplayName><GalleryFlags>Public</GalleryFlags><License>extension/LICENSE.txt</License>'],
   ['[Content_Types].xml', '<Types/>'],
   ...Array.from(plan.files, ([name, data]) => ['extension/' + (name === 'README.md' ? 'readme.md' : name), data]),
   ['extension/runtime/demo.dll', 'upstream build'],
@@ -72,6 +74,14 @@ const replace = (path, value) => entries.map((entry) => entry[0] === path ? [pat
 
 test('exact inventory accepts pinned upstream credits and native bytes', async (t) => {
   assert.equal(await audit(t, entries), entries.length);
+});
+
+test('reject Marketplace preview and pre-release flags independently of the README beta notice', async (t) => {
+  const [name, xml] = entries[0];
+  for (const marked of [
+    xml.replace('Public</GalleryFlags>', 'Public Preview</GalleryFlags>'),
+    xml + '<Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"/>',
+  ]) await assert.rejects(audit(t, replace(name, marked)), /preview or pre-release flags/);
 });
 
 test('reject private data and former names in actual entries without echoing the value', async (t) => {

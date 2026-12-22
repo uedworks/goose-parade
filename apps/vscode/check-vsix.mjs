@@ -82,6 +82,22 @@ async function waitForState(frame, state) {
   await frame.locator(`#status[data-state="${state}"]`).waitFor({ timeout: 15_000 });
 }
 
+async function checkBrand(frame, wide) {
+  const brand = frame.getByRole('img', { name: 'GOOSE PARADE', exact: true });
+  const duck = brand.locator('.duck');
+  const word = brand.locator('.gooseWord');
+  await duck.waitFor();
+  assert.equal(await duck.evaluate((icon) => getComputedStyle(icon).stroke), 'rgb(255, 176, 68)');
+  assert.equal(await word.isVisible(), wide);
+  if (wide) {
+    assert.ok(await word.evaluate((svg) => {
+      const bounds = svg.getBoundingClientRect();
+      return bounds.width === 164 && bounds.height > 11 && bounds.height < 12 &&
+        getComputedStyle(svg).fill === getComputedStyle(svg.parentElement).color;
+    }), 'the wordmark keeps the site proportions and inherits the theme foreground');
+  }
+}
+
 async function sha256(path) {
   return createHash('sha256').update(await readFile(path)).digest('hex');
 }
@@ -292,6 +308,10 @@ try {
   assert.deepEqual(mounted, Array.from({ length: mounted.length }, (_, index) => String(index + 1)));
   assert.equal(await populated.locator('#preview tbody tr').first().locator('td').nth(2).innerText(), '9007199254740993');
 
+  await page.setViewportSize({ width: 600, height: 670 });
+  await populated.waitForFunction(() => innerWidth <= 620);
+  await checkBrand(populated, false);
+  await capture('brand-compact');
   await page.setViewportSize({ width: 900, height: 670 });
   const grid = populated.locator('#data .scroll');
   const narrow = await grid.evaluate((scroll) => {
@@ -711,7 +731,7 @@ try {
   await resultTab.press('ArrowRight');
   const editor = populated.getByRole('textbox', { name: '読み取り専用 SQL' });
   assert.equal(await editor.inputValue(), "SELECT * FROM 'Phase 0''s fixture.parquet' LIMIT 100");
-  assert.ok(await populated.locator('.brand svg').isVisible());
+  await checkBrand(populated, true);
   assert.equal(await populated.locator('.tabs svg').count(), 6);
   const auto = populated.getByRole('switch', { name: '自動補完' });
   const list = populated.getByRole('listbox', { name: '列名の候補' });
@@ -1324,7 +1344,7 @@ ORDER BY 価格`);
   assert.match(await english.locator('#sql-limit').innerText(), /copy.*CSV.*first 100 rows/);
   await english.locator('body.vscode-light').waitFor();
   const amber = 'rgb(255, 176, 68)';
-  assert.equal(await english.locator('.brand svg').evaluate((icon) => getComputedStyle(icon).stroke), amber);
+  await checkBrand(english, true);
   await english.locator('#query').fill('SELECT 1 AS result');
   assert.equal(await runEnglish.evaluate((button) => getComputedStyle(button).backgroundColor), amber);
   await runEnglish.click();

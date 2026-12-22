@@ -67,13 +67,10 @@ body.vscode-light {
   align-items: center;
   gap: 10px;
   padding: 7px 0;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  font-size: 14px;
-  font-weight: 650;
 }
 
-.brand svg { width: 31px; height: 28px; color: var(--signal-amber, var(--vscode-focusBorder)); }
+.brand .gooseWord { width: 164px; height: auto; }
+.brand .duck { width: 31px; height: 28px; color: var(--signal-amber, var(--vscode-focusBorder)); }
 
 .line-icon {
   width: 16px;
@@ -561,7 +558,7 @@ table[role="grid"] td:focus-visible {
   .sql-heading { row-gap: 6px; }
 }
 @media (max-width: 620px) {
-  .brand span, #copy-menu-trigger span { display: none; }
+  .brand .gooseWord, #copy-menu-trigger span { display: none; }
   .masthead, .output-options, .table-actions { column-gap: 8px; }
   .brand { padding-block: 4px; }
   #edit-start, #convert { padding-inline: 6px; }
