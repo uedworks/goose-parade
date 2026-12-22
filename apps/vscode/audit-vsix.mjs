@@ -99,7 +99,9 @@ async function verifyArchive(archive, plan, terms) {
   for (const [key, value] of Object.entries({
     Id: manifest.name, Publisher: manifest.publisher, Version: manifest.version, TargetPlatform: target,
   })) check(identity.includes(' ' + key + '="' + value + '"'), 'VSIX identity: ' + key);
-  check(manifestXml.includes('<DisplayName>' + manifest.displayName + '</DisplayName>'), 'VSIX display name');
+  const displayName = manifest.displayName.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+  check(manifestXml.includes('<DisplayName>' + displayName + '</DisplayName>'), 'VSIX display name');
   check(manifestXml.includes('<License>extension/LICENSE.txt</License>'), 'VSIX license path');
   check(manifestXml.includes('<GalleryFlags>Public</GalleryFlags>') &&
     !manifestXml.includes('Microsoft.VisualStudio.Code.PreRelease'), 'Expected a public VSIX without preview or pre-release flags');

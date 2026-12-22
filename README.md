@@ -6,18 +6,20 @@ UEDWORKS · Public Beta · `uedworks.goose-parade`
 
 ## インストールと更新
 
-**v0.12.2 は macOS（Apple Silicon）と Windows 11（x64）に対応しています。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。
+**v0.13.0 は macOS（Apple Silicon）と Windows 11（x64）に対応しています。** デスクトップ版 VS Code 1.150.0 以降の 1.x が必要です。
 
 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=uedworks.goose-parade) から導入できます。更新前に編集中のファイルを保存してください。オフライン環境に持ち込む場合やファイルを照合する場合は、以下の手順で VSIX を使います。
 
 1. [UEDWORKS の GitHub Releases](https://github.com/uedworks/goose-parade/releases) で、対象の版と配布停止の告知がないことを確認し、環境に合うファイルを取得します。
-   - macOS（Apple Silicon）用 `goose-parade-0.12.2-darwin-arm64.vsix`
-   - Windows 11（x64）用 `goose-parade-0.12.2-win32-x64.vsix`
+   - macOS（Apple Silicon）用 `goose-parade-0.13.0-darwin-arm64.vsix`
+   - Windows 11（x64）用 `goose-parade-0.13.0-win32-x64.vsix`
 2. ダウンロード先でリリース本文にある OS 別のコマンドを実行し、表示された SHA-256 と本文の値を照合します。値が異なる場合はインストールを中止してください。
 3. VS Code で「拡張機能」→「…」→「VSIX からのインストール」を選び、取得したファイルを指定します。
 4. 拡張機能で `@id:uedworks.goose-parade` を検索し、バージョンを確認します。
 
 VSIX で手動更新するときも、新しい版のファイル名と SHA-256 で同じ手順を繰り返します。拡張自体は更新確認の通信を行いません。
+
+**表示言語の変更**　v0.13.0 から初期設定が「自動」になりました。これまで未設定の場合、VS Code が日本語なら日本語、それ以外なら英語で開きます。日本語で使い続けるには、設定の `goose-parade.language` で「日本語」を選びます。選択済みの「日本語」「English」は維持されます。設定の変更は新しいタブから反映されます。
 
 ## 最初の操作
 
@@ -25,7 +27,8 @@ VSIX で手動更新するときも、新しい版のファイル名と SHA-256 
 
 **信頼できる提供元のファイルだけを開き、重要なデータは事前にバックアップしてください。**
 
-- Explorer から Parquet を開きます。CSV は「別のエディターで開く」で GOOSE PARADE を選びます。
+- VS Code を起動し、エクスプローラーで Parquet をクリックします。CSV は右クリックし、「ファイルを開くアプリケーションの選択…（Open With…）」から GOOSE PARADE を選びます。
+- Windows で新しいプロファイルの初回起動時に Parquet を指定すると、バイナリ警告が出ることがあります。警告のタブを右クリックし、「エディターを再度開く…（Reopen Editor With…）」から GOOSE PARADE を選びます。既定の変更や再起動は不要です。起動後は Ctrl+O で別のファイルを開けます。
 - Data で値を、Schema で型を確認します。Compare で NULL 制約を比べるときは、相手を追加して「スキーマ比較」→「比較する」を選びます。
 - 編集は一度に 200 セルまでです。タブを閉じると未保存の変更は失われます。保存にはハードリンク対応のローカルフォルダーを選んでください。
 

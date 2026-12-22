@@ -18,7 +18,18 @@ test('Marketplace and README direct readers to the public help and reporting pag
   const site = 'https://uedworks.com/goose-parade';
   const repo = 'https://github.com/uedworks/goose-parade';
   assert.equal(pkg.preview, undefined);
+  assert.equal(pkg.displayName, 'GOOSE PARADE — Parquet Viewer & Editor');
+  assert.equal(pkg.description, 'View Parquet and CSV files like spreadsheets. Filter, sort, run SQL locally, and save edits to a new file.');
+  // Revisit the listing copy and attribution together after written approval.
+  assert.doesNotMatch([pkg.displayName, pkg.description, ...pkg.keywords, readme].join('\n'), /duck\s*db/i);
+  assert.deepEqual(pkg.contributes.customEditors.map(editor => editor.displayName), ['GOOSE PARADE', 'GOOSE PARADE']);
   assert.ok(readme.includes('PUBLIC BETA'));
+  assert.ok(readme.startsWith('![GOOSE PARADE — Parquet, like a spreadsheet.]'));
+  assert.ok(readme.includes('# Open Parquet and CSV in VS Code'));
+  for (const text of ['Reopen Editor With…', 'Ctrl+O', 'goose-parade.language']) {
+    assert.equal(readme.split(text).length - 1, 2, text);
+  }
+  assert.match(readme, /Binary warning on first launch[\s\S]*バイナリ警告/);
   assert.equal(pkg.homepage, site);
   assert.equal(pkg.qna, site + '/faq');
   assert.equal(pkg.bugs.url, repo + '/issues');
@@ -26,6 +37,7 @@ test('Marketplace and README direct readers to the public help and reporting pag
   assert.deepEqual(links.sort(), [
     site + '/guide', pkg.qna, site + '/guide?lang=en', pkg.qna + '?lang=en',
     repo + '/releases', pkg.bugs.url + '/new/choose', repo + '/security',
+    'https://marketplace.visualstudio.com/items?itemName=uedworks.goose-parade&ssr=false#review-details',
   ].sort());
 });
 
@@ -34,13 +46,13 @@ test('README images use the public release tag and leave other links intact', as
   const base = 'https://raw.githubusercontent.com/uedworks/goose-parade/v1.2.3/apps/vscode/readme/';
   const built = packagedReadme(source, '1.2.3').toString();
   assert.deepEqual(Array.from(built.matchAll(/!\[.*?\]\((.+?)\)/g), m => m[1]),
-    [base + 'cover.png', base + 'orders.gif']);
+    [base + 'cover.png', base + 'filter-sort.gif', base + 'orders.gif']);
   assert.equal(built.replaceAll(base, 'readme/'), source);
   assert.throws(() => packagedReadme(source + '![extra](https://example.org/a.png)', '1.2.3'), /Unexpected README image/);
   assert.throws(() => packagedReadme(source.replace(/^!.*\n/, ''), '1.2.3'), /Review README media/);
 });
 
-const manifest = { name: 'goose-parade', publisher: 'uedworks', displayName: 'GOOSE PARADE', version: '1.2.3' };
+const manifest = { name: 'goose-parade', publisher: 'uedworks', displayName: 'GOOSE PARADE — Parquet Viewer & Editor', version: '1.2.3' };
 const plan = {
   target: 'win32-x64', manifest,
   files: new Map([
@@ -53,7 +65,7 @@ const plan = {
 };
 const entries = [
   ['extension.vsixmanifest', '<Identity Id="goose-parade" Publisher="uedworks" TargetPlatform="win32-x64" Version="1.2.3"/>' +
-    '<DisplayName>GOOSE PARADE</DisplayName><GalleryFlags>Public</GalleryFlags><License>extension/LICENSE.txt</License>'],
+    '<DisplayName>GOOSE PARADE — Parquet Viewer &amp; Editor</DisplayName><GalleryFlags>Public</GalleryFlags><License>extension/LICENSE.txt</License>'],
   ['[Content_Types].xml', '<Types/>'],
   ...Array.from(plan.files, ([name, data]) => ['extension/' + (name === 'README.md' ? 'readme.md' : name), data]),
   ['extension/runtime/demo.dll', 'upstream build'],
@@ -74,6 +86,10 @@ const replace = (path, value) => entries.map((entry) => entry[0] === path ? [pat
 
 test('exact inventory accepts pinned upstream credits and native bytes', async (t) => {
   assert.equal(await audit(t, entries), entries.length);
+  const [name, xml] = entries[0];
+  for (const replacement of ['&', '&amp;amp;', 'and']) {
+    await assert.rejects(audit(t, replace(name, xml.replace('&amp;', replacement))), /VSIX display name/);
+  }
 });
 
 test('reject Marketplace preview and pre-release flags independently of the README beta notice', async (t) => {

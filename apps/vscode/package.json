@@ -1,8 +1,8 @@
 {
   "name": "goose-parade",
-  "displayName": "GOOSE PARADE",
-  "description": "View and edit Parquet and CSV files offline. Filter rows, run SQL queries, and save changes to a new file.",
-  "version": "0.12.2",
+  "displayName": "GOOSE PARADE — Parquet Viewer & Editor",
+  "description": "View Parquet and CSV files like spreadsheets. Filter, sort, run SQL locally, and save edits to a new file.",
+  "version": "0.13.0",
   "publisher": "uedworks",
   "license": "SEE LICENSE IN LICENSE.txt",
   "private": true,
@@ -28,6 +28,8 @@
   "icon": "media/icon.png",
   "main": "./extension.cjs",
   "files": [
+    "package.nls.json",
+    "package.nls.ja.json",
     "extension.cjs",
     "clipboard.cjs",
     "agent-settings.cjs",
@@ -74,14 +76,19 @@
         },
         "goose-parade.language": {
           "type": "string",
-          "enum": ["ja", "en"],
-          "enumItemLabels": ["日本語", "English"],
-          "default": "ja",
-          "description": "表示言語を選びます。変更は次に開く GOOSE PARADE の画面から反映されます。Display language for newly opened GOOSE PARADE editors."
+          "enum": ["auto", "ja", "en"],
+          "enumItemLabels": ["%language.auto%", "日本語", "English"],
+          "default": "auto",
+          "description": "%language.description%"
         }
       }
     },
     "commands": [
+      {
+        "command": "goose-parade.openSqlAuto",
+        "title": "%openSql%",
+        "category": "GOOSE PARADE"
+      },
       {
         "command": "goose-parade.openSql",
         "title": "GOOSE PARADE で SQL を開く",
@@ -95,13 +102,19 @@
     ],
     "menus": {
       "commandPalette": [
-        { "command": "goose-parade.openSql", "when": "config.goose-parade.language != en" },
+        { "command": "goose-parade.openSqlAuto", "when": "config.goose-parade.language != ja && config.goose-parade.language != en" },
+        { "command": "goose-parade.openSql", "when": "config.goose-parade.language == ja" },
         { "command": "goose-parade.openSqlEnglish", "when": "config.goose-parade.language == en" }
       ],
       "explorer/context": [
         {
+          "command": "goose-parade.openSqlAuto",
+          "when": "config.goose-parade.language != ja && config.goose-parade.language != en && resourceScheme == file && resourceExtname =~ /\\.(parquet|csv)$/i && !explorerResourceIsFolder",
+          "group": "navigation@5"
+        },
+        {
           "command": "goose-parade.openSql",
-          "when": "config.goose-parade.language != en && resourceScheme == file && resourceExtname =~ /\\.(parquet|csv)$/i && !explorerResourceIsFolder",
+          "when": "config.goose-parade.language == ja && resourceScheme == file && resourceExtname =~ /\\.(parquet|csv)$/i && !explorerResourceIsFolder",
           "group": "navigation@5"
         },
         {

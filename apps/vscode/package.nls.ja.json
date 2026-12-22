@@ -1,0 +1,5 @@
+{
+  "language.auto": "自動（VS Code の表示言語に合わせる）",
+  "language.description": "自動では VS Code が日本語なら日本語、それ以外なら英語で表示します。変更は次に開く GOOSE PARADE の画面から反映されます。",
+  "openSql": "GOOSE PARADE で SQL を開く"
+}

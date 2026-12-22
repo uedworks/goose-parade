@@ -1,63 +1,41 @@
 ![GOOSE PARADE — Parquet, like a spreadsheet.](readme/cover.png)
 
-<br>
+# Open Parquet and CSV in VS Code
 
-# Parquetを、スプレッドシート感覚で。
+Filter and sort without writing SQL. Run a local query, or edit a cell and save a new file. **Your original stays untouched.**
 
-**GOOSE PARADE** は、Parquet と CSV を表で開く VS Code 拡張です。
+[How to Use](https://uedworks.com/goose-parade/guide?lang=en) · [FAQ](https://uedworks.com/goose-parade/faq?lang=en) · [日本語ガイド](https://uedworks.com/goose-parade/guide)
 
-絞り込みも SQL 集計もオフラインで。編集結果は、原本を残して新しいファイルに保存できます。
+`PUBLIC BETA` · macOS (Apple Silicon) and Windows 11 x64 · Desktop VS Code 1.150.0 or later (1.x)
 
-`PUBLIC BETA`　macOS（Apple Silicon）・Windows 11（x64）<br>
-デスクトップ版 VS Code 1.150.0 以降の 1.x
+![In orders.parquet, filter city to Tokyo and sort amount from highest to lowest. Four of nine orders match.](readme/filter-sort.gif)
 
-<br>
+**Which Tokyo order was the largest?** In **Data**, use the menu beside `city` to filter for Tokyo. Open the menu beside `amount` and choose **Descending**. Order 006 comes first at 18,600.
 
-<details>
-<summary>English · Quick start</summary>
+## Open your first file
 
-Use desktop VS Code 1.150.0 or later (1.x) on macOS (Apple Silicon) or Windows 11 (x64).
+Back up important data and open only files you trust.
 
-Set `goose-parade.language` to **English** in VS Code Settings and reopen the file. Open a trusted Parquet file in Explorer. For CSV, right-click → **Open With… → GOOSE PARADE**. Back up important files first.
+- **Parquet** — Click the file in the VS Code Explorer.
+- **CSV** — Right-click the file and choose **Open With… → GOOSE PARADE**. For Japanese text that looks garbled, try **Shift_JIS (CP932)**.
+- **Binary warning on first launch?** On Windows, this can happen when you start VS Code with a Parquet file in a new profile. Right-click the warning tab and choose **Reopen Editor With… → GOOSE PARADE**. No restart or change of default editor is needed. Use **Ctrl+O** to open another file once VS Code is running.
 
-- **Data** filters the whole file. **SQL** runs read-only queries on `data` independently of those filters. Results, copies and CSV exports are limited to the first **100 result rows**.
-- **Edit cells** → double-click → Enter → **Save as**. Save before closing the tab. Edits (up to 200 cells) and conversions write **all rows in original order** to a new file. Check the copy for changes to types, metadata or formula-like CSV values.
-- Processing is local. Temporary files are unencrypted. Check clipboard and folder sync. Codex integration is off by default. Review the request, attachment path and Codex settings before sending. VS Code fetches this page’s images from GitHub.
+**Updating from v0.12.2?** The new default is **Auto**. If you never set a language, new tabs open in Japanese when VS Code is in Japanese and in English otherwise. To keep using Japanese, choose **日本語** under `goose-parade.language` in Settings. Existing **English** or **日本語** choices are preserved. Changing the setting leaves open tabs as they are.
 
-[How to Use](https://uedworks.com/goose-parade/guide?lang=en) · [FAQ](https://uedworks.com/goose-parade/faq?lang=en)
+## Explore the whole file
 
-</details>
+**Data** shows 100 rows per page. Filters and sorting apply across the file. Check column types in **Schema**, look for missing or duplicate values in **Profile**, or use **Compare** to see what changed between two files.
 
-<br>
+### Query with SQL
 
-## 01 ｜ 表を開く
+Open **SQL** and choose **Run** to query the current table, `data`. Queries are read-only and run locally. Filters in **Data** do not apply to SQL.
 
-VS Code のエクスプローラーで、信頼できるファイルを選びます。重要なデータは事前にバックアップしてください。
-
-| ファイル | 開き方 |
-| --- | --- |
-| Parquet | ファイルをクリック |
-| CSV | 右クリック → **別のエディターで開く…** → **GOOSE PARADE** |
-
-**Data** では 100 行ずつ表示します。列名の横のボタンで、ファイル全体を絞り込めます。
-
-- **Parquet が表で開かないとき**は、CSV と同じ手順で開いてください。
-- **CSV が文字化けするとき**は「文字コード」で **Shift_JIS (CP932)** を試してください。
-
-<br>
-
-## 02 ｜ SQL で集計する
-
-**SQL** タブで `SELECT * FROM data` と入力し、**実行** を押します。
-
-`data` は今開いている表です。SQL は読み取り専用で、Data の絞り込みは反映されません。
-
-![4 件の注文を都市別に集計する操作例](readme/orders.gif)
+![Group four CSV orders by city. Tokyo leads with a total of 19,600.](readme/orders.gif)
 
 <details>
-<summary>サンプルで試す ｜ 都市別の売上集計</summary>
+<summary>Try it with four orders · CSV and SQL included</summary>
 
-次の 4 件を `orders.csv` として保存し、GOOSE PARADE で開きます。「全列を文字列で読む」はオンのままにします。注文番号の `001` がそのまま残ります。
+Save these rows as `orders.csv`. Open the file in GOOSE PARADE with **All columns as text** enabled to keep the leading zeros in the order IDs.
 
 ```csv
 order_id,city,amount
@@ -67,7 +45,7 @@ order_id,city,amount
 004,Fukuoka,11200
 ```
 
-一番高い注文は Kyoto の 15,200 円です。**SQL** の入力欄を次の内容に置き換え、金額だけを整数に変えて合計してみましょう。
+Kyoto has the largest single order. Which city has the highest total? Replace the query in **SQL** with the following and choose **Run**.
 
 ```sql
 SELECT city,
@@ -77,51 +55,80 @@ GROUP BY city
 ORDER BY total DESC
 ```
 
-**1 位は Tokyo の 19,600 円。** 2 件の合計で Kyoto を上回ります。
+Tokyo's two orders add up to 19,600.
 
 </details>
 
-<br>
+## Edit and save a copy
 
-## 03 ｜ 原本を残して保存する
+Choose **Data → Edit cells**, double-click a cell, then press Enter. Edit up to **200 cells**. Choose **Save as Parquet** or **Save as CSV** before closing the tab. Closing discards unsaved changes.
 
-**Data → セル編集** でセルをダブルクリックし、Enter で確定します。一度に編集できるのは 200 セルまでです。
-
-**タブを閉じると未保存の変更は失われます。** 「別名で保存」で新しいファイルを作り、保存したコピーを開いて確認してください。
-
-| 操作 | 対象 |
+| Operation | Rows included |
 | --- | --- |
-| 別名保存・形式変換 | 絞り込みや並べ替えにかかわらず、原本の順で **全行** |
-| SQL 結果の表示・コピー・CSV 保存 | 実行結果の **先頭 100 行まで** |
+| Save edits or convert a file | **All rows in original order**, regardless of filters or sorting |
+| View, copy or export SQL results to CSV | **First 100 result rows** |
 
-- **Parquet** の別名保存では独自メタデータが失われ、未編集の列でも型の注釈や日時の単位が変わることがあります。
-- **CSV** の編集には「全列を文字列で読む」を使います。表のコピーや CSV 保存では、Excel 数式対策で列名や値の先頭に `'` が付くことがあります。
+Reopen the copy to check it. Saving Parquet drops custom metadata and may change type annotations or timestamp units even in unedited columns. CSV editing requires **All columns as text**. Excel formula protection may add a leading apostrophe to headers or values when copying or exporting to CSV.
 
-<br>
+## Data and privacy
 
-## データとプライバシー
+GOOSE PARADE processes files locally without telemetry or runtime network requests. VS Code loads this page's images from GitHub. Image URLs contain no file names from your workspace or table data.
 
-GOOSE PARADE は端末内で処理し、外部通信や利用状況の送信を行いません。VS Code はこの画面の画像を GitHub から読み込みます。画像の URL に開いたファイルの名前や表の内容は含まれません。
-
-**Codex 連携は初期設定でオフです。** 「Codex に添付」で、目的・選んだ列名と型を含む依頼ファイルとそのパスが Codex 拡張に渡ります。原本や行データは自動添付されません。チャットを送る前に、添付内容と Codex 側の設定を確認してください。
-
-一時ファイルは暗号化されません。保存先の共有範囲とクリップボードの同期設定も確認してください。
+**Codex integration is off by default.** Attaching a request shares the request file and its path with the Codex extension. It does not automatically attach the original file or its rows. Check the contents and Codex settings before sending.
 
 <details>
-<summary>一時ファイルと保存先</summary>
+<summary>Temporary files and storage requirements</summary>
 
-保存先にはハードリンク対応のローカルフォルダーを選びます。Windows では操作ごとに入力全体を一時コピーするため、固定 NTFS ドライブに十分な空きが必要です。
+Temporary files are unencrypted. Check clipboard and folder sync. Save to a local folder that supports hard links. On Windows, each operation makes a temporary copy of the entire input. Allow enough free space on a fixed NTFS drive.
 
-強制終了や削除失敗で一時ファイルが残った場合は、VS Code をすべて閉じてから、Windows は `%LOCALAPPDATA%`、macOS はシステムの一時領域を確認します。別のボリュームに保存した場合は保存先も確認してください。
-
-`goose-parade-input-`、`goose-parade-edit-`、`goose-parade-save-` で始まるフォルダーのうち、自分の操作で作成し、使用中でないと確認できたものだけを削除してください。
+If a crash or cleanup failure leaves files behind, close all VS Code windows. Check the system temp folder (`%LOCALAPPDATA%` on Windows) and the destination folder if saving to another volume. Only remove unused folders from your own session starting with `goose-parade-input-`, `goose-parade-edit-` or `goose-parade-save-`.
 
 </details>
 
----
+## 日本語で使う
 
-[使い方](https://uedworks.com/goose-parade/guide) · [FAQ](https://uedworks.com/goose-parade/faq) · [手動更新](https://github.com/uedworks/goose-parade/releases) · [不具合・要望](https://github.com/uedworks/goose-parade/issues/new/choose) · [脆弱性の非公開報告](https://github.com/uedworks/goose-parade/security)
+<details>
+<summary>表を開く・絞り込む・SQL で集計する</summary>
+
+重要なデータはバックアップし、信頼できるファイルを開いてください。デスクトップ版 VS Code 1.150.0 以降の 1.x、macOS（Apple Silicon）と Windows 11 x64 に対応しています。
+
+- **Parquet** は VS Code を起動してから、エクスプローラーでクリックします。
+- **バイナリ警告が出たら**　Windows で新しいプロファイルの初回起動時に Parquet を指定すると、警告が出ることがあります。そのタブを右クリックし、「エディターを再度開く…（Reopen Editor With…）」から **GOOSE PARADE** を選びます。再起動や既定のエディターの変更は不要です。起動後に別のファイルを開くには **Ctrl+O** を使えます。
+- **CSV** はファイルを右クリックし、「ファイルを開くアプリケーションの選択…（Open With…）」から **GOOSE PARADE** を選びます。文字化けするときは **Shift_JIS (CP932)** を試してください。
+- **Data** は 100 行ずつ表示します。列名横のメニューでファイル全体を絞り込み、並べ替えられます。
+- **SQL** で今開いている表 `data` を読み取り専用で集計できます。Data の絞り込みは反映されません。表示・コピー・CSV 保存は **結果の先頭 100 行まで** です。
+
+**v0.12.2 から更新する方へ**　表示言語の初期設定が「自動」に変わりました。これまで未設定の場合、新しいタブは VS Code が日本語なら日本語、それ以外なら英語で開きます。日本語で使い続けるには、設定の `goose-parade.language` で **日本語** を選びます。選択済みの **日本語**・**English** は維持されます。設定を変更しても、開いているタブの言語は変わりません。
+
+</details>
+
+<details>
+<summary>別名保存の範囲・データの取り扱い</summary>
+
+**Data → セル編集** でセルをダブルクリックし、Enter で確定します。編集は 200 セルまでです。タブを閉じると未保存の変更は失われます。**別名で保存** してコピーを開き、内容を確認してください。
+
+- 別名保存と形式変換は、絞り込みや並べ替えにかかわらず **原本の順で全行** を出力します。
+- Parquet の独自メタデータは失われ、未編集の列でも型の注釈や日時の単位が変わることがあります。
+- CSV の編集は「全列を文字列で読む」を使います。コピーや CSV 保存時に Excel 数式対策で列名や値の先頭に `'` が付くことがあります。
+
+閲覧・編集・SQL は端末内で処理し、拡張は外部通信や利用状況の送信を行いません。VS Code はこのページの画像を GitHub から取得します。**Codex 連携は初期設定でオフ**です。手動で添付すると依頼ファイルとそのパスが Codex 拡張に渡ります。原本や行データは自動添付されません。送信前に内容と Codex 側の設定を確認してください。
+
+一時ファイルは暗号化されません。クリップボードとフォルダーの同期設定を確認し、ハードリンク対応のローカルフォルダーに保存します。Windows は操作ごとに入力全体を一時コピーするため、固定 NTFS ドライブに十分な空きが必要です。
+
+強制終了や削除失敗で一時ファイルが残った場合は、VS Code をすべて閉じてから Windows は `%LOCALAPPDATA%`、macOS はシステムの一時領域を確認します。別のボリュームに保存した場合は保存先も確認してください。`goose-parade-input-`、`goose-parade-edit-`、`goose-parade-save-` で始まるフォルダーのうち、自分の操作で作成し、使用中でないと確認できたものだけを削除してください。
+
+</details>
+
+[よくある質問](https://uedworks.com/goose-parade/faq) · [Manual updates / 手動更新](https://github.com/uedworks/goose-parade/releases)
+
+## Feedback
+
+- [Write a review / レビューを書く](https://marketplace.visualstudio.com/items?itemName=uedworks.goose-parade&ssr=false#review-details)
+- [Report a bug or suggest a change / 不具合・要望](https://github.com/uedworks/goose-parade/issues/new/choose)
+- [Report a vulnerability privately / 脆弱性の非公開報告](https://github.com/uedworks/goose-parade/security)
+
+Use synthetic examples in public issues. Leave out real data, work queries, paths and credentials.
 
 公開の Issue には架空のデータを使い、実データ・業務の SQL・パス・認証情報を含めないでください。脆弱性は **Report a vulnerability** から非公開で報告してください。
 
-**MIT License** · 自作コード、README の図版、アヒルのアイコン、GOOSE PARADE の文字ロゴが対象です。VSIX の `extension/` に `LICENSE.txt`、`THIRD_PARTY_NOTICES.txt`、`NATIVE_NOTICES.txt` を収録しています。
+**MIT License** · Project code, README artwork, the duck icon and the GOOSE PARADE wordmark. See `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt` and `NATIVE_NOTICES.txt` in the VSIX's `extension/` folder.

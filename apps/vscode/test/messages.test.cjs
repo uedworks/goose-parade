@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { messagesFor } = require('../media/messages.js');
+const { messagesFor, resolveLanguage } = require('../media/messages.js');
+const { contributes } = require('../package.json');
 
 test('save and conversion notices distinguish source rows from capped SQL results in English', () => {
   const ui = messagesFor('en');
@@ -20,14 +21,39 @@ test('only edited CSV copies warn that unedited cells are included', () => {
   }
 });
 
-test('Japanese is the default and only an explicit English setting switches languages', () => {
-  const setting = require('../package.json').contributes.configuration.properties['goose-parade.language'];
-  assert.equal(setting.default, 'ja');
-  assert.deepEqual(setting.enum, ['ja', 'en']);
-  for (const value of [undefined, 'ja', null, 'other', '<bad>']) {
-    assert.equal(messagesFor(value).language, 'ja');
-    assert.equal(messagesFor(value).run, '実行');
+test('auto follows the VS Code display language and explicit selections win', () => {
+  const setting = contributes.configuration.properties['goose-parade.language'];
+  assert.equal(setting.default, 'auto');
+  assert.deepEqual(setting.enum, ['auto', 'ja', 'en']);
+  for (const [locale, expected] of [
+    ['ja', 'ja'], ['ja-JP', 'ja'], ['JA-jp', 'ja'], ['en-US', 'en'],
+    ['fr', 'en'], ['zh-cn', 'en'], ['jaSomething', 'en'], [undefined, 'en'],
+  ]) {
+    for (const value of [undefined, 'auto', 'other', null]) {
+      assert.equal(resolveLanguage(value, locale), expected);
+    }
+    for (const value of ['ja', 'en']) {
+      assert.equal(resolveLanguage(value, locale), value);
+    }
   }
+});
+
+test('automatic SQL titles match the fixed commands and the language setting is localized', () => {
+  const commands = new Map(contributes.commands.map(({ command, title }) => [command, title]));
+  const setting = contributes.configuration.properties['goose-parade.language'];
+  for (const [strings, fixed] of [
+    [require('../package.nls.json'), 'goose-parade.openSqlEnglish'],
+    [require('../package.nls.ja.json'), 'goose-parade.openSql'],
+  ]) {
+    const localized = (key) => strings[key.slice(1, -1)];
+    assert.ok(localized(setting.enumItemLabels[0]));
+    assert.ok(localized(setting.description));
+    assert.equal(localized(commands.get('goose-parade.openSqlAuto')), commands.get(fixed));
+  }
+});
+
+test('translated messages preserve user input and localized counts', () => {
+  assert.equal(messagesFor('ja').run, '実行');
   const en = messagesFor('en');
   assert.equal(en.run, 'Run');
   assert.equal(en.rows(1), '1 row');

@@ -1,4 +1,9 @@
 // Shared by the extension host and the Webview. Never translate file contents or user input.
+function resolveLanguage(setting, displayLanguage) {
+  if (setting === 'ja' || setting === 'en') return setting;
+  return /^ja(?:-|$)/i.test(displayLanguage) ? 'ja' : 'en';
+}
+
 function messagesFor(language) {
   const en = language === 'en';
   const pick = (ja, english) => en ? english : ja;
@@ -499,4 +504,4 @@ function messagesFor(language) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { messagesFor };
+if (typeof module !== 'undefined') module.exports = { messagesFor, resolveLanguage };

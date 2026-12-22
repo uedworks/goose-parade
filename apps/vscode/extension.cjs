@@ -18,14 +18,15 @@ const { saveRequest, watchReply, clearHistory } = require('./request-files.cjs')
 const { agentSettings, activeAgent, saveAgentSettings } = require('./agent-settings.cjs');
 const { sqlRequestText } = require('./media/sql-request.js');
 const { toTsv } = require('./clipboard.cjs');
-const { messagesFor } = require('./media/messages.js');
+const { messagesFor, resolveLanguage } = require('./media/messages.js');
 
 function userGitPath() {
   return vscode.workspace.getConfiguration('git').inspect('path')?.globalValue;
 }
 
 function currentMessages() {
-  return messagesFor(vscode.workspace.getConfiguration('goose-parade').get('language'));
+  const setting = vscode.workspace.getConfiguration('goose-parade').get('language');
+  return messagesFor(resolveLanguage(setting, vscode.env.language));
 }
 
 const timeoutMs = 20_000;
@@ -950,7 +951,7 @@ class DataEditor {
 
 function activate(context) {
   const editor = new DataEditor(context.extensionUri);
-  for (const command of ['goose-parade.openSql', 'goose-parade.openSqlEnglish']) {
+  for (const command of ['goose-parade.openSqlAuto', 'goose-parade.openSql', 'goose-parade.openSqlEnglish']) {
     context.subscriptions.push(vscode.commands.registerCommand(command,
       (resource, selection) => editor.openSql(resource, selection)));
   }

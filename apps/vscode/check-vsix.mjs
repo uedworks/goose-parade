@@ -57,7 +57,12 @@ async function findEditor(page, selector = '#schema-table') {
   const deadline = performance.now() + 12_000;
   while (performance.now() < deadline) {
     for (const frame of page.frames()) {
-      if (await frame.locator(selector).count()) return frame;
+      try {
+        if (await frame.locator(selector).count()) return frame;
+      } catch (error) {
+        // A previous editor can finish closing while the new Webview starts.
+        if (!frame.isDetached()) throw error;
+      }
     }
     await delay(20);
   }
@@ -155,7 +160,7 @@ try {
   // Electron's renderer sandbox cannot be nested under sandbox-exec on this host.
   child = spawn(sandbox, ['-p', profile, code, ...contextArgs, '--no-sandbox',
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-    '--skip-welcome', '--skip-release-notes', '--new-window', work], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    '--locale=en', '--skip-welcome', '--skip-release-notes', '--new-window', work], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   browser = await chromium.connectOverCDP(await devToolsEndpoint(child));
   const context = browser.contexts()[0];
   const page = context.pages().find((candidate) => candidate.url().includes('workbench'))
@@ -170,6 +175,46 @@ try {
     await page.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' });
   };
   const saveInput = page.locator('.quick-input-widget input:visible').first();
+  const settings = join(userData, 'User', 'settings.json');
+  const fileItem = page.getByRole('treeitem').filter({ hasText: 'required.parquet' });
+  const englishTitle = 'Open SQL in GOOSE PARADE';
+  const japaneseTitle = 'GOOSE PARADE で SQL を開く';
+
+  async function sqlMenu(title) {
+    await page.keyboard.press('Meta+Shift+E');
+    const command = page.getByText(title, { exact: true });
+    // VS Code observes changes to the temporary settings file asynchronously.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await fileItem.click({ button: 'right' });
+      await delay(300);
+      if (await command.first().isVisible()) break;
+      await page.keyboard.press('Escape');
+    }
+    assert.equal(await command.count(), 1);
+    assert.equal(await page.getByText(title === englishTitle ? japaneseTitle : englishTitle, { exact: true }).count(), 0);
+    return command;
+  }
+
+  // The first menu and palette must be localized before the extension is activated.
+  await sqlMenu(englishTitle);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Meta+Shift+P');
+  await saveInput.fill('>GOOSE PARADE');
+  const palette = page.locator('.quick-input-widget .monaco-list-row').filter({ hasText: 'GOOSE PARADE' });
+  await palette.filter({ hasText: englishTitle }).first().waitFor();
+  assert.equal(await palette.count(), 1);
+  await page.keyboard.press('Escape');
+  await (await sqlMenu(englishTitle)).click();
+  const automatic = await findEditor(page, 'html[lang=en] #run');
+  await waitForState(automatic, 'ready');
+  assert.equal(await automatic.locator('#run').innerText(), 'Run');
+  await closeEditor(page, automatic);
+  const defaults = JSON.parse(await readFile(settings, 'utf8'));
+  await writeFile(settings, JSON.stringify({ ...defaults, 'goose-parade.language': 'ja' }));
+  await sqlMenu(japaneseTitle);
+  await page.keyboard.press('Escape');
+  console.log('Automatic English menus and editor, then explicit Japanese menu passed.');
+
   async function checkMulti() {
     await page.setViewportSize({ width: 1240, height: 735 });
     // Open the Explorer selection in a separate SQL panel.
@@ -562,7 +607,6 @@ try {
   assert.ok(await requestButton.isHidden());
   assert.ok(await requestButton.isDisabled());
   const originalToolbar = await populated.locator('.sql-heading').innerText();
-  const settings = join(userData, 'User', 'settings.json');
   const preferences = JSON.parse(await readFile(settings, 'utf8'));
   const openSettings = populated.getByRole('button', { name: 'GOOSE PARADE の設定', exact: true });
   const settingsDialog = populated.locator('#settings-dialog');
@@ -954,7 +998,16 @@ try {
   await edit.locator('#edit-value').fill('新しい値');
   await edit.locator('#edit-value').press('Enter');
   await edit.locator('#preview td.edited').getByText('新しい値', { exact: true }).waitFor();
+  // Switching back to automatic changes the menus but must not rebuild the dirty editor.
+  await writeFile(settings, JSON.stringify({ ...preferences, 'goose-parade.language': 'auto' }));
+  await sqlMenu(englishTitle);
+  await page.keyboard.press('Escape');
+  assert.equal(await edit.locator('html').getAttribute('lang'), 'ja');
+  assert.equal(await label.innerText(), '新しい値');
   assert.equal(await label.getAttribute('aria-description'), '変更済みのセル');
+  await writeFile(settings, JSON.stringify(preferences));
+  await sqlMenu(japaneseTitle);
+  await page.keyboard.press('Escape');
   await edit.locator('#edit-undo').click();
   assert.equal(await label.getAttribute('aria-description'), null);
   assert.equal(await label.innerText(), 'four');
@@ -1321,17 +1374,7 @@ ORDER BY 価格`);
   // Change only the temporary profile. The open editor keeps its query and language.
   const previousSql = await existing.locator('#query').inputValue();
   await writeFile(settings, JSON.stringify({ ...preferences, 'goose-parade.language': 'en', 'workbench.colorTheme': 'Light Modern' }));
-  await page.keyboard.press('Meta+Shift+E');
-  const fileItem = page.getByRole('treeitem').filter({ hasText: 'required.parquet' });
-  const englishCommand = page.getByText('Open SQL in GOOSE PARADE', { exact: true }).first();
-  // Reopen the context menu until VS Code observes the settings file change.
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await fileItem.click({ button: 'right' });
-    await delay(300);
-    if (await englishCommand.isVisible()) break;
-    await page.keyboard.press('Escape');
-  }
-  assert.ok(await englishCommand.isVisible());
+  const englishCommand = await sqlMenu(englishTitle);
   assert.equal(await existing.locator('html').getAttribute('lang'), 'ja');
   assert.equal(await existing.locator('#query').inputValue(), previousSql);
   await englishCommand.click();
@@ -1376,7 +1419,7 @@ ORDER BY 価格`);
     body.textContent, ...[...body.querySelectorAll('[title],[aria-label],[placeholder]')].flatMap((node) =>
       [node.title, node.getAttribute('aria-label'), node.getAttribute('placeholder')]),
   ].join(' ')), /[ぁ-んァ-ン一-龥]/);
-  console.log('Default Japanese, English setting, retained editor state and English report passed.');
+  console.log('Explicit Japanese and English, retained editor state and English report passed.');
   await page.keyboard.press('Meta+Shift+E');
   await page.getByRole('treeitem').filter({ hasText: 'catalog.csv' }).click({ button: 'right' });
   await englishCommand.waitFor();

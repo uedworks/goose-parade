@@ -10,6 +10,7 @@ export const output = fileURLToPath(new URL('../../.local/phase-3/vsix/', import
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const platforms = { 'darwin-arm64': 'libduckdb.dylib', 'win32-x64': 'duckdb.dll' };
 export const sources = [
+  'package.nls.json', 'package.nls.ja.json',
   'extension.cjs', 'agent-settings.cjs', 'codex.cjs', 'request-files.cjs', 'reader.cjs', 'encoding.cjs',
   'convert.cjs', 'parquet-edit.cjs', 'csv-edit.cjs', 'edit-copy.cjs', 'sources.cjs', 'sql-policy.cjs',
   'clipboard.cjs', 'csv.cjs', 'spreadsheet.cjs', 'save-file.cjs', 'scratch.cjs', 'inspection.cjs', 'report.cjs',
@@ -32,6 +33,7 @@ const wordmarkHash = '3563921a295413f181e540481a6ccdaddd5f51f152aadae4c3f418d045
 // Documentation only. Publish the reviewed artwork alongside the tagged source.
 export const readmeImages = {
   'readme/cover.png': '3780e4841a7be2685067cebddb93d2a8e23bd33a1971de3920c7a92ad20b076b',
+  'readme/filter-sort.gif': '9dd8842202fa4e90a1b82c3cd5b2f759d93b59dfe31a8a86959965971235f281',
   'readme/orders.gif': 'a7956ba30a6b395b72dafffd9c4afe713849721b8515157c71b6c8c23faa08d1',
 };
 
@@ -68,7 +70,8 @@ export async function contents(target) {
   check(Object.hasOwn(platforms, target), 'Expected darwin-arm64 or win32-x64');
   const manifest = JSON.parse(await file(join(root, 'package.json')));
   check(manifest.name === 'goose-parade' && manifest.publisher === 'uedworks' &&
-    manifest.displayName === 'GOOSE PARADE' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'Unexpected extension identity or version');
+    manifest.displayName === 'GOOSE PARADE — Parquet Viewer & Editor' &&
+    /^\d+\.\d+\.\d+$/.test(manifest.version), 'Unexpected extension identity or version');
   for (const key of ['private', 'packageManager', 'scripts', 'dependencies', 'devDependencies']) delete manifest[key];
   const publicKeys = new Set(['name', 'displayName', 'description', 'version', 'publisher', 'license', 'engines',
     'categories', 'keywords', 'galleryBanner', 'homepage', 'repository', 'bugs', 'qna',

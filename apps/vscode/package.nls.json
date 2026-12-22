@@ -1,0 +1,5 @@
+{
+  "language.auto": "Auto (VS Code display language)",
+  "language.description": "Auto uses Japanese when VS Code is in Japanese and English otherwise. Changes apply to newly opened GOOSE PARADE editors.",
+  "openSql": "Open SQL in GOOSE PARADE"
+}
