@@ -85,14 +85,17 @@ class ColumnWidths {
   }
 
   open(header) {
-    element('width-controls').hidden = !this.selection.body.manual;
+    const controls = element('width-controls');
+    controls.open = false;
+    controls.hidden = !this.selection.body.manual;
     if (!this.selection.body.manual) return;
     this.headerCell = header;
     const current = Math.round(header.getBoundingClientRect().width);
     this.input.min = this.minimum(header);
     this.input.value = current;
     this.reset.disabled = !this.selection.body.manual.has(header.cellIndex);
-    element('width-hint').textContent = ui.widthHint(current, this.input.min, this.input.max);
+    element('width-current').textContent = current + ' px';
+    element('width-hint').textContent = ui.widthHint(this.input.min, this.input.max);
     this.error('');
   }
 

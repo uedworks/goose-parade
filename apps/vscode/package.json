@@ -2,7 +2,7 @@
   "name": "goose-parade",
   "displayName": "GOOSE PARADE — Parquet Viewer & Editor",
   "description": "View Parquet and CSV files like spreadsheets. Filter, sort, run SQL locally, and save edits to a new file.",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "publisher": "uedworks",
   "license": "SEE LICENSE IN LICENSE.txt",
   "private": true,

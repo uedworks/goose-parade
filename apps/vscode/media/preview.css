@@ -1082,8 +1082,12 @@ dialog {
   border-left: 0;
   border-right: 2px solid var(--vscode-focusBorder);
 }
-#width-controls:not([hidden]) { display: grid; gap: 0.3rem; }
-.width-actions { display: flex; align-items: center; gap: 0.5rem; }
+#width-controls { border-top: 1px solid var(--vscode-panel-border); padding-top: 0.35rem; }
+#width-controls summary { cursor: pointer; padding: 0.35rem; border-radius: 4px; }
+#width-controls summary:hover { background: var(--vscode-toolbar-hoverBackground); }
+#width-current { float: right; font-variant-numeric: tabular-nums; }
+.width-actions { display: flex; align-items: center; gap: 0.5rem; margin-block: 0.3rem; }
+#reset-width { margin-top: 0.3rem; width: 100%; }
 #column-menu #column-width { min-width: 5rem; width: 7rem; }
 #width-hint { color: var(--vscode-descriptionForeground); padding-inline: 0.35rem; }
 #width-error { color: var(--vscode-errorForeground); }

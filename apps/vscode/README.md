@@ -29,7 +29,7 @@ Back up important data and open only files you trust.
 ### Read and filter Parquet columns
 
 - Select a cell or column header and choose **Single line** to scan IDs or **Wrap text** to compare long values. Wrapping is the default. Use **Apply to entire table** to change all columns.
-- Drag the right edge of a column header to resize it. Double-click the edge to restore automatic width.
+- Drag the right edge of a column header to resize it. Double-click the edge to restore automatic width. To enter a precise width, expand **Column width** below the filter in the column menu.
 - Open **Cell details** to read the selected value with its line breaks. The preview holds up to 4,000 UTF-16 code units per cell. If a value was truncated on load, the panel shows a warning and disables copying the full value.
 - In a column filter, paste one value per line. **Equals any of** and **Contains any of** accept up to 100 distinct values. **Contains all of** accepts up to 10.
 - Choose **Matches regular expression** to find patterns such as `^ORD-[0-9]+$`. Matching uses RE2 and is case-sensitive by default. Prefix the pattern with `(?i)` to ignore case.

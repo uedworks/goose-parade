@@ -110,6 +110,7 @@ async function sha256(path) {
 async function setWidth(frame, index, value) {
   const header = frame.locator('#preview th').nth(index);
   await header.locator('.column-options').click();
+  await frame.locator('#width-controls summary').click();
   if (value === null) await frame.locator('#reset-width').click();
   else {
     const input = frame.locator('#column-width');
@@ -130,10 +131,26 @@ async function checkWidth(frame, index, expected) {
 
 async function checkWidthMenu(frame, label) {
   const header = frame.locator('#preview th').first();
-  await header.locator('.column-options').press('Enter');
+  const button = header.locator('.column-options');
+  const summary = frame.locator('#width-controls summary');
+  const current = frame.locator('#width-current');
+  await button.press('Enter');
+  const autoWidth = await header.evaluate(th => Math.round(th.getBoundingClientRect().width));
+  assert.equal(await current.innerText(), autoWidth + ' px');
+  assert.ok(await frame.locator('#column-width').isHidden());
+  assert.ok(await summary.evaluate(el => el.getBoundingClientRect().top >
+    document.getElementById('apply-filter').getBoundingClientRect().bottom));
+  await frame.locator('#filter-value').press('Tab');
+  assert.ok(await summary.evaluate(el => el === document.activeElement));
+  await summary.press('Enter');
+  assert.ok(await frame.locator('#reset-width').isDisabled());
   const name = (await header.textContent()).trim() + ' ' + label;
   const input = frame.getByRole('spinbutton', {name, exact: true});
-  await input.fill('104');
+  await input.fill('1025');
+  await input.press('Enter');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await current.innerText(), autoWidth + ' px');
+  await input.fill('180');
   assert.ok(await input.evaluate(el => {
     const menu = el.closest('[popover]');
     const rect = menu.getBoundingClientRect();
@@ -141,8 +158,14 @@ async function checkWidthMenu(frame, label) {
       /64[〜–]1024 px/.test(document.getElementById('width-hint').textContent);
   }));
   await frame.locator('#apply-width').click();
-  await checkWidth(frame, 0, 104);
-  await setWidth(frame, 0, null);
+  await checkWidth(frame, 0, 180);
+  await button.click();
+  assert.equal(await current.innerText(), '180 px');
+  assert.ok(await input.isHidden());
+  await summary.press('Space');
+  assert.equal(await input.inputValue(), '180');
+  await frame.locator('#reset-width').click();
+  await checkWidth(frame, 0, autoWidth);
 }
 
 async function setTableWrap(frame, wrap) {
@@ -474,6 +497,10 @@ async function checkCombinedView(page, work) {
   await q('filter-pattern').fill('[');
   await q('filter-pattern').press('Enter');
   await q('filter-error').filter({hasText:'正規表現が無効'}).waitFor();
+  const widthSummary = frame.locator('#width-controls summary');
+  await widthSummary.click();
+  await widthSummary.click();
+  assert.ok(await q('filter-error').isVisible());
   assert.equal(await q('filter-pattern').inputValue(), '[');
   await range('1–5 / 5 行');
   await q('filter-pattern').fill('^answer [357]$');
@@ -1056,7 +1083,7 @@ try {
 
   await page.setViewportSize({ width: 600, height: 670 });
   await populated.waitForFunction(() => innerWidth <= 620);
-  await checkWidthMenu(populated, '列幅');
+  await checkWidthMenu(populated, '列幅の設定');
   await setTableWrap(populated, true);
   await setTableWrap(populated, false);
   await page.keyboard.press('Escape');
@@ -1222,6 +1249,11 @@ try {
   await values.fill(Array.from({length:101}, (_,i) => i + 1).join('\n'));
   assert.ok(await applyList.isDisabled());
   await values.fill('1048576\r\n1\r\n\r\n1');
+  const widthSummary = populated.locator('#width-controls summary');
+  await widthSummary.press('Space');
+  await widthSummary.press('Enter');
+  assert.ok(await populated.locator('#column-width').isHidden());
+  assert.equal(await values.inputValue(), '1048576\n1\n\n1');
   assert.equal(await populated.locator('#filter-count').innerText(), '2 件 / 上限 100 件');
   await applyList.click();
   await populated.getByText('1–2 / 2 行', {exact:true}).waitFor();

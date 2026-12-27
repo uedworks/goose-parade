@@ -802,18 +802,6 @@ class DataEditor {
           <button type="button" data-sort="desc">${ui.desc}</button>
           <button type="button" data-sort="">${ui.clearSort}</button>
         </div>
-        <div id="width-controls" hidden>
-          <label id="width-label" for="column-width">${ui.columnWidth}</label>
-          <div class="width-actions">
-            <input id="column-width" type="number" required min="64" max="1024" step="1"
-              aria-labelledby="column-name width-label" aria-describedby="width-hint width-error">
-            <span>px</span>
-            <button id="apply-width" type="button">${ui.applyWidth}</button>
-          </div>
-          <small id="width-hint"></small>
-          <div id="width-error" role="alert"></div>
-          <button id="reset-width" type="button">${ui.resetWidth}</button>
-        </div>
         <label for="operator">${ui.filter}</label>
         <select id="operator">
           <option value="contains">${ui.contains}</option><option value="eq">${ui.equals}</option><option value="ne">${ui.notEqual}</option>
@@ -843,6 +831,18 @@ class DataEditor {
         <div class="filter-actions">
           <button id="clear-filter" type="button">${ui.clearFilter}</button><button id="apply-filter" type="button">${ui.apply}</button>
         </div>
+        <details id="width-controls" hidden>
+          <summary><span id="width-label">${ui.columnWidth}</span> <span id="width-current"></span></summary>
+          <div class="width-actions">
+            <input id="column-width" type="number" required min="64" max="1024" step="1"
+              aria-labelledby="column-name width-label" aria-describedby="width-hint width-error">
+            <span>px</span>
+            <button id="apply-width" type="button">${ui.applyWidth}</button>
+          </div>
+          <small id="width-hint"></small>
+          <div id="width-error" role="alert"></div>
+          <button id="reset-width" type="button">${ui.resetWidth}</button>
+        </details>
       </div>
       <p id="empty" hidden>${ui.noRows}</p>
       <div class="scroll"><table id="preview" aria-label="${ui.preview}"></table></div>
