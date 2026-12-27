@@ -1,4 +1,4 @@
-/* global CellEditor, messagesFor, acquireVsCodeApi, TableSelection, ColumnCompletion, SqlEditor, AgentSettings, SqlRequest, SourceMenu, InspectionView, SqlHints */
+/* global filterValues, CellDetails, ColumnWidths, CellEditor, messagesFor, acquireVsCodeApi, TableSelection, ColumnCompletion, SqlEditor, AgentSettings, SqlRequest, SourceMenu, InspectionView, SqlHints */
 const ui = messagesFor(document.documentElement.lang);
 const vscode = acquireVsCodeApi();
 const element = (id) => document.getElementById(id);
@@ -33,18 +33,93 @@ const copyMenu = element('copy-menu');
 element('copy-shortcut').textContent = navigator.platform.startsWith('Mac') ? '⌘C' : 'Ctrl+C';
 const focusedTables = new Map();
 const tables = new Map([...document.querySelectorAll('table')].map((table) => [table.id,
-  new TableSelection(table, updateCopyActions, (rows) => {
+  new TableSelection(table, updateCopyActions, (rows, partial) => {
     copyStatus.textContent = '';
-    vscode.postMessage({ type: 'copy-table', rows, protectFormulas: protectFormulas.checked });
+    vscode.postMessage({ type: 'copy-table', rows, partial, protectFormulas: protectFormulas.checked });
   }),
 ]));
+const details = new CellDetails(tables.get('preview'));
 const edits = new CellEditor(tables.get('preview'), updateControls, (changes) => send('save-edits', changes));
+const wrap = element('wrap-cells');
+const clip = element('clip-cells');
+const displayAll = element('display-all');
+const displayMenu = element('display-menu');
+const displaySettings = new Map();
+function displayModes(setting) {
+  return data.columns.map((_, index) => setting.compact !== setting.exceptions.has(index));
+}
+
+function showMode(icon, name, compact) {
+  icon.classList.toggle('clip', compact);
+  icon.title = name + ' · ' + (compact ? ui.clipCells : ui.wrapCells);
+  icon.setAttribute('aria-label', icon.title);
+}
+
+function syncDisplay() {
+  const selection = tables.get('preview');
+  const selected = data && !data.csv && selection.hasRows && selection.range;
+  const index = selection.cursor?.column;
+  const target = element('display-column');
+  const name = selected ? data.columns[index]?.name ?? '' : '';
+  if (target.textContent !== name) target.textContent = target.title = name;
+  const compact = selection.body.isCompact(index);
+  wrap.setAttribute('aria-pressed', String(Boolean(selected && !compact)));
+  clip.setAttribute('aria-pressed', String(Boolean(selected && compact)));
+  wrap.disabled = clip.disabled = displayAll.disabled = !selected || Boolean(pending) || exporting || editingSources;
+  if (displayAll.disabled && displayMenu.matches(':popover-open')) displayMenu.hidePopover();
+}
+
+function applyDisplay(compact, all) {
+  if (displayAll.disabled) return;
+  if (all) displayMenu.hidePopover();
+  const selection = tables.get('preview');
+  const setting = displaySettings.get(sources.preview.value);
+  const source = selection.cursor.column;
+  if (all) {
+    setting.compact = compact;
+    setting.exceptions.clear();
+  } else if (compact === setting.compact) setting.exceptions.delete(source);
+  else setting.exceptions.add(source);
+  const modes = displayModes(setting);
+  const changed = selection.body.reflow(modes, selection.cursor.row);
+  for (const i of changed) {
+    const header = selection.headers[i];
+    showMode(header.querySelector('.mode-icon'), header.textContent, modes[i]);
+  }
+  syncDisplay();
+  selection.focus(selection.cursor, true);
+}
+
+wrap.onclick = () => applyDisplay(false, false);
+clip.onclick = () => applyDisplay(true, false);
+element('wrap-all').onclick = () => applyDisplay(false, true);
+element('clip-all').onclick = () => applyDisplay(true, true);
+
+element('preview').addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || !data || data.csv ||
+      document.querySelector('dialog[open], :popover-open')) return;
+  const selection = tables.get('preview');
+  if (event.altKey && event.key === 'ArrowUp' && !wrap.disabled) {
+    event.preventDefault();
+    (selection.body.isCompact(selection.cursor.column) ? clip : wrap).focus();
+  } else if (event.key === 'Escape' && details.panel.hidden && selection.range) {
+    event.preventDefault();
+    selection.anchor = selection.range = undefined;
+    selection.paint();
+    updateCopyActions(selection);
+  }
+});
+
 let data;
 let dataFailure;
 let view = { filters: [] };
 const columnMenu = element('column-menu');
+const widths = new ColumnWidths(tables.get('preview'), columnMenu, () => Boolean(pending) || edits.dialog.open);
 const operator = element('operator');
 const filterValue = element('filter-value');
+const filterList = element('filter-values');
+const filterPattern = element('filter-pattern');
+const filterError = element('filter-error');
 let column;
 let metadata;
 let currentTab = 'data';
@@ -112,6 +187,7 @@ const errors = {
   'same-source': ui.differentFiles,
   inspection: ui.checkInspection,
   column: ui.checkColumn,
+  'filter-regex': ui.regexInvalid,
   'local-file': ui.openLocal,
   'csv-options': ui.csvInvalid,
   'cp932-input': ui.cp932Input,
@@ -152,6 +228,7 @@ const numericType = /^(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOU
 function renderTable(id, columns, rows, types = []) {
   const table = element(id);
   if (activeTable() === tables.get(id)) copyStatus.textContent = '';
+  if (id === 'preview') widths.cancel();
   table.replaceChildren();
   if (!columns.length) {
     tables.get(id).reset();
@@ -163,7 +240,22 @@ function renderTable(id, columns, rows, types = []) {
     cell.scope = 'col';
     if (numericType.test(types[heading.cells.length])) cell.classList.add('numeric');
     cell.textContent = name;
-    if (id === 'preview') addColumnMenu(cell, heading.cells.length);
+    if (id === 'preview') {
+      const selection = tables.get(id);
+      const i = heading.cells.length;
+      if (!data.csv) {
+        const label = document.createElement('span');
+        label.className = 'column-name';
+        label.append(cell.firstChild);
+        cell.append(label);
+        const icon = document.createElement('span');
+        icon.className = 'mode-icon';
+        icon.setAttribute('role', 'img');
+        showMode(icon, name, selection.body.isCompact(i));
+        cell.append(icon);
+      }
+      addColumnMenu(cell, i);
+    }
     if (id === 'sql-source') {
       const button = document.createElement('button');
       button.type = 'button';
@@ -194,28 +286,55 @@ function addColumnMenu(cell, index) {
   }
   if (filter) {
     button.classList.add('filtered');
-    title.push(Array.from(operator.options).find((item) => item.value === filter.op).text, filter.value);
+    const list = filterValues(filter.op, filter.value);
+    title.push(Array.from(operator.options).find(item => item.value === filter.op).text,
+      list ? ui.filterCount(list.items.length, list.limit) : filter.value);
   }
   button.title = title.join(' ');
   button.setAttribute('aria-label', button.title);
   button.onclick = () => {
     column = index;
+    widths.open(cell);
+    for (const option of [element('multi-options'), element('regex-option')]) {
+      option.hidden = option.disabled = Boolean(data.csv);
+    }
+    for (const control of columnMenu.querySelectorAll('.sort-options button, #operator, #filter-value, #filter-pattern, #filter-values')) {
+      control.disabled = edits.active;
+    }
     element('column-name').textContent = data.columns[index].name;
     for (const option of columnMenu.querySelectorAll('[data-sort]')) {
       option.setAttribute('aria-pressed', String(sorted && option.dataset.sort === view.sort.direction));
-      if (!option.dataset.sort) option.disabled = !sorted;
+      if (!option.dataset.sort) option.disabled = edits.active || !sorted;
     }
     operator.value = filter?.op ?? 'contains';
-    filterValue.value = filter?.value ?? '';
-    element('clear-filter').disabled = !filter;
+    const multiple = filterValues(operator.value, filter?.value);
+    filterValue.value = multiple || operator.value === 'regex' ? '' : filter?.value ?? '';
+    filterList.value = multiple ? filter.value : '';
+    filterPattern.value = operator.value === 'regex' ? filter.value : '';
+    element('clear-filter').disabled = edits.active || !filter;
     updateFilter();
   };
   cell.append(button);
+  widths.header(cell, index);
 }
 
 function updateFilter() {
-  filterValue.hidden = ['null', 'present'].includes(operator.value);
-  element('apply-filter').disabled = !filterValue.hidden && !filterValue.value && !['eq', 'ne'].includes(operator.value);
+  const list = filterValues(operator.value, filterList.value);
+  const regex = operator.value === 'regex';
+  const invalidPattern = regex && (filterPattern.value.length > 512 || filterPattern.value.includes('\0'));
+  filterValue.hidden = Boolean(list) || regex || ['null', 'present'].includes(operator.value);
+  element('multi-filter').hidden = !list;
+  element('regex-filter').hidden = !regex;
+  filterError.textContent = invalidPattern ? ui.regexLength : '';
+  filterPattern.setAttribute('aria-invalid', String(invalidPattern));
+  if (list) {
+    element('filter-count').textContent = list.error === 'total' ? '' : ui.filterCount(list.items.length, list.limit);
+    filterError.textContent = list.error ? ui.filterListError(list.error, list.line, list.limit) : '';
+    filterList.setAttribute('aria-invalid', String(Boolean(list.error)));
+  }
+  element('apply-filter').disabled = edits.active || Boolean(list?.error) ||
+    (regex && (invalidPattern || !filterPattern.value)) ||
+    (!filterValue.hidden && !filterValue.value && !['eq', 'ne'].includes(operator.value));
 }
 
 function changeView(next) {
@@ -227,14 +346,32 @@ for (const button of columnMenu.querySelectorAll('[data-sort]')) {
   button.onclick = () => changeView({ ...view, sort: button.dataset.sort ? { column, direction: button.dataset.sort } : null });
 }
 operator.onchange = updateFilter;
-filterValue.oninput = updateFilter;
-filterValue.onkeydown = (event) => {
+filterValue.oninput = filterList.oninput = filterPattern.oninput = updateFilter;
+// Single-line inputs silently join pasted lines. Check the original text first.
+filterPattern.onpaste = (event) => {
+  const text = event.clipboardData.getData('text/plain');
+  if (!/[\r\n]/.test(text)) return;
+  event.preventDefault();
+  const pattern = text.replace(/(?:\r\n?|\n)$/, '');
+  if (/[\r\n]/.test(pattern)) {
+    filterError.textContent = ui.regexLine;
+    filterPattern.setAttribute('aria-invalid', 'true');
+    element('apply-filter').disabled = true;
+    return;
+  }
+  filterPattern.setRangeText(pattern, filterPattern.selectionStart, filterPattern.selectionEnd, 'end');
+  updateFilter();
+};
+filterValue.onkeydown = filterPattern.onkeydown = (event) => {
   if (event.key === 'Enter' && !event.isComposing) element('apply-filter').click();
 };
 function setFilter(apply) {
   const filters = view.filters.filter((item) => item.column !== column);
-  if (apply) filters.push({ column, op: operator.value, value: filterValue.hidden ? '' : filterValue.value });
-  changeView({ ...view, filters });
+  const input = operator.value === 'regex' ? filterPattern : !element('multi-filter').hidden ? filterList : undefined;
+  const value = input ? input.value : filterValue.hidden ? '' : filterValue.value;
+  const draft = { column, op: operator.value, value };
+  if (apply) filters.push(draft);
+  send('data', '0', { ...view, filters }, apply && input ? draft : undefined);
 }
 element('apply-filter').onclick = () => setFilter(true);
 element('clear-filter').onclick = () => setFilter(false);
@@ -252,6 +389,10 @@ function activeTable() {
 }
 
 function updateCopyActions(focused) {
+  if (!focused || focused === tables.get('preview')) {
+    details.sync();
+    syncDisplay();
+  }
   if (focused) {
     const tab = focused.table.closest('[role="tabpanel"]').id;
     if (focusedTables.get(tab) !== focused) copyStatus.textContent = '';
@@ -287,17 +428,20 @@ function updateRequestButton() {
 }
 
 function updateControls() {
+  details.sync();
   for (const [id, page] of [['data', data], ['metadata', metadata]]) {
     element(`${id}-previous`).disabled = Boolean(pending) || !page?.hasPrevious;
     element(`${id}-next`).disabled = Boolean(pending) || !page?.hasNext;
   }
   edits.controls(data, Boolean(pending) || exporting || editingSources);
+  syncDisplay();
   const converting = pending?.type === 'convert';
   convert.hidden = !data || edits.active;
   convert.disabled = Boolean(pending) || exporting || editingSources;
   sqlEncoding.disabled = exporting;
   for (const tab of tabs) tab.disabled = (edits.active || converting) && tab.id !== 'data-tab';
-  for (const button of document.querySelectorAll('.column-options, #clear-view')) button.disabled = edits.active || Boolean(pending);
+  element('clear-view').disabled = edits.active || Boolean(pending);
+  for (const button of document.querySelectorAll('.column-options')) button.disabled = Boolean(pending) || (edits.active && !!data?.csv);
   sources.trigger.disabled = !sources.count || exporting || editingSources || Boolean(pending);
   sources.preview.disabled = edits.active || editingSources || exporting || Boolean(pending);
   sqlTarget.disabled = sources.preview.disabled;
@@ -310,12 +454,15 @@ function updateControls() {
   syncSql();
 }
 
-function send(type, value = '0', nextView = view) {
+function send(type, value = '0', nextView = view, filterDraft) {
   if (pending || editingSources || (edits.active && !['data', 'save-edits'].includes(type))) return;
   sources.menu.hidePopover();
   columnMenu.hidePopover();
-  pending = { type, value, nextView };
-  if (type === 'data') dataFailure = undefined;
+  pending = { type, value, nextView, filterDraft };
+  if (type === 'data') {
+    dataFailure = undefined;
+    if (data && !data.csv) renderTable('preview', [], []);
+  }
   if (type === 'sql') {
     clearSqlResult();
     selectSqlView(element('sql-result-tab'));
@@ -348,14 +495,35 @@ element('convert-save').onclick = () => {
   send('convert');
 };
 
+function renderPreview(value) {
+  const { body } = tables.get('preview');
+  const setting = value.csv ? undefined : displaySettings.get(sources.preview.value);
+  widths.prepare(setting?.widths);
+  body.setModes(setting ? displayModes(setting) : []);
+  body.shortened = value.shortened;
+  renderTable('preview', value.columns.map(({ name }) => name), edits.rows(value), value.columns.map(({ type }) => type));
+}
+
 function renderData(value) {
   data = value;
+  const body = tables.get('preview').body;
+  body.table.classList.toggle('parquet', !value.csv);
+  element('wrap-option').hidden = Boolean(value.csv);
+  if (!value.csv) {
+    const id = sources.preview.value;
+    const schema = JSON.stringify(value.columns);
+    let setting = displaySettings.get(id);
+    if (setting?.revision !== value.revision || setting?.schema !== schema) {
+      setting = { revision: value.revision, schema, widths: new Map(), compact: false, exceptions: new Set() };
+      displaySettings.set(id, setting);
+    }
+  }
   element('convert-label').textContent = data.csv ? ui.toParquet : ui.toCsv;
   hints.page = value;
   inspections.setColumns(sources.preview.value, value.columns);
   element('clear-view').hidden = !view.filters.length && !view.sort;
   element('empty').textContent = view.filters.length ? ui.filteredEmpty : ui.noRows;
-  renderTable('preview', value.columns.map(({ name }) => name), edits.rows(value), value.columns.map(({ type }) => type));
+  renderPreview(value);
   renderTable('schema-table', [ui.column, ui.type, 'NULL'], value.columns.map(({ name, type, nullable }) => [name, type, nullable]));
   element('empty').hidden = value.rows.length > 0;
   element('data-pages').hidden = !value.hasPrevious && !value.hasNext;
@@ -614,7 +782,7 @@ window.addEventListener('message', ({ data: message }) => {
   }
   if (message?.target === 'clipboard') {
     copyStatus.dataset.state = message.state;
-    copyStatus.textContent = message.state === 'copied' ? ui.copied : ui.copyFailed;
+    copyStatus.textContent = message.state === 'copied' ? (message.payload ? ui.copiedPreview : ui.copied) : ui.copyFailed;
     return;
   }
   if (!pending || message?.target !== pending.type || message.state === 'loading') return;
@@ -651,12 +819,14 @@ window.addEventListener('message', ({ data: message }) => {
   } else if (finished.type === 'save-edits' && message.state === 'cancelled') {
     readyStatus();
   } else {
-    const text = message.state === 'cancelled' ? ui.cancelled
+    const text = message.code === 'filter-type' ? ui.filterListError('type', message.payload.line)
+      : message.state === 'cancelled' ? ui.cancelled
       : finished.type === 'save-edits' ? editSaveError(message.code) : errors[message.code]
       ?? (finished.type === 'inspect' ? ui.inspectFailed
         : finished.type === 'data' && finished.nextView.filters.length ? ui.filterFailed
         : finished.type === 'sql' ? ui.queryFailed : sources.csv
           ? ui.csvFailedRead + (sources.csv.allText ? '' : ui.csvTryText) : ui.readFailed);
+    if (finished.type === 'data' && data && !data.csv) renderPreview(data);
     if (finished.type === 'data' && !data) dataFailure = { state: message.state, text };
     if (finished.type === 'sql') {
       if (currentTab === 'sql' && !sourceVisible()) readyStatus();
@@ -675,10 +845,32 @@ window.addEventListener('message', ({ data: message }) => {
     if (finished.type === 'compare-columns') inspections.picker.hidePopover();
     if (!['sql', 'inspect', 'save-edits', 'compare-columns'].includes(finished.type)) {
       retry.hidden = false;
-      retry.onclick = () => send(finished.type, finished.value, finished.nextView);
+      retry.onclick = () => send(finished.type, finished.value, finished.nextView, finished.filterDraft);
     }
   }
   updateControls();
+  if (finished.filterDraft && message.state !== 'ready') {
+    const draft = finished.filterDraft;
+    const selection = tables.get('preview');
+    const index = draft.column;
+    if (!selection.headers?.[index]) return;
+    const trigger = selection.headers[index].querySelector('.column-options');
+    trigger.scrollIntoView({block:'nearest', inline:'center'});
+    trigger.click();
+    operator.value = draft.op;
+    const input = draft.op === 'regex' ? filterPattern : filterList;
+    input.value = draft.value;
+    updateFilter();
+    filterError.textContent = status.textContent;
+    input.focus();
+    if (message.code === 'filter-regex') filterPattern.setAttribute('aria-invalid', 'true');
+    if (message.code === 'filter-type' && message.payload.column === draft.column) {
+      const lines = filterList.value.split('\n');
+      const start = lines.slice(0, message.payload.line - 1).join('\n').length + Number(message.payload.line > 1);
+      filterList.setSelectionRange(start, start + lines[message.payload.line - 1].length);
+      filterList.setAttribute('aria-invalid', 'true');
+    }
+  }
   if (finished.type === 'save-edits' && document.activeElement === document.body) {
     element(edits.active ? 'edit-save' : 'edit-start').focus();
   }

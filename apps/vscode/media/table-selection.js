@@ -44,7 +44,7 @@ class TableSelection {
     this.range = undefined;
     this.pointer = undefined;
     this.cursor = { row: 0, column: 0 };
-    this.body.reset(rows);
+    // Grid styles affect every cell. Apply them before the first row layout.
     if (this.available) {
       this.table.setAttribute('role', 'grid');
       this.table.setAttribute('aria-multiselectable', 'true');
@@ -55,23 +55,26 @@ class TableSelection {
       this.table.removeAttribute('aria-multiselectable');
       this.table.removeAttribute('tabindex');
     }
+    this.body.reset(rows);
+    if (this.body.wide) this.table.setAttribute('aria-colcount', this.headers.length);
+    else this.table.removeAttribute('aria-colcount');
     this.updateActions();
   }
 
   bodyCell(target) {
-    const cell = target.closest('tbody td');
+    const cell = target.closest('tbody td:not([aria-hidden])');
     return cell?.closest('table') === this.table ? cell : undefined;
   }
 
   position(cell) {
-    return { row: Number(cell.parentElement.dataset.index), column: cell.cellIndex };
+    return { row: Number(cell.parentElement.dataset.index), column: this.body.columnOf(cell) };
   }
 
   focus(position, preventScroll) {
     this.cursor = position;
-    const row = this.body.reveal(position.row);
+    const row = this.body.reveal(position.row, position.column);
     this.paint();
-    const cell = row?.cells[position.column];
+    const cell = row && this.body.cellAt(row, position.column);
     (cell ?? this.table).focus({ preventScroll });
     if (cell && !preventScroll) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
@@ -85,16 +88,18 @@ class TableSelection {
         ? range.firstRow === 0 && range.lastRow === this.rows.length - 1
         : index >= range.firstRow && index <= range.lastRow);
       for (const cell of row.cells) {
+        const column = this.body.columnOf(cell);
+        if (column < 0) continue;
         if (this.editDescription && Number.isInteger(index)) {
-          const description = this.editDescription(index, cell.cellIndex);
+          const description = this.editDescription(index, column);
           cell.classList.toggle('edited', Boolean(description));
           if (description) cell.setAttribute('aria-description', description);
           else cell.removeAttribute('aria-description');
         }
-        if (selected && cell.cellIndex >= range.firstColumn && cell.cellIndex <= range.lastColumn) {
+        if (selected && column >= range.firstColumn && column <= range.lastColumn) {
           cell.setAttribute('aria-selected', 'true');
         } else cell.removeAttribute('aria-selected');
-        if (index === this.cursor.row && cell.cellIndex === this.cursor.column) {
+        if (index === this.cursor.row && column === this.cursor.column) {
           cell.tabIndex = 0;
           tabStop = true;
         } else cell.removeAttribute('tabindex');
@@ -103,7 +108,8 @@ class TableSelection {
     this.table.tabIndex = tabStop ? -1 : 0;
   }
 
-  select(anchor, end) {
+  select(anchor, end, cursor = end) {
+    this.cursor = cursor;
     this.anchor = anchor;
     this.range = {
       firstRow: Math.max(0, Math.min(anchor.row, end.row)),
@@ -118,7 +124,7 @@ class TableSelection {
   selectAll() {
     if (!this.available) return;
     const first = { row: 0, column: 0 };
-    this.select(first, { row: this.rows.length - 1, column: this.headers.length - 1 });
+    this.select(first, { row: this.rows.length - 1, column: this.headers.length - 1 }, this.cursor);
     if (!this.table.contains(document.activeElement)) this.table.focus({ preventScroll: true });
   }
 
@@ -130,7 +136,12 @@ class TableSelection {
     if (mode === 'headers') {
       result.unshift(Array.from(this.headers, (header) => header.textContent).slice(firstColumn, lastColumn + 1));
     }
-    if (result.length) this.copyRows(result);
+    const shortened = this.body.shortened;
+    const partial = shortened && rows.some((_, index) => {
+      const flags = shortened[index + (mode === 'columns' ? 0 : firstRow)];
+      return flags && Object.keys(flags).some(column => column >= firstColumn && column <= lastColumn);
+    });
+    if (result.length) this.copyRows(result, partial);
   }
 
   pointerDown(event) {
@@ -138,8 +149,10 @@ class TableSelection {
     const header = event.target.closest('thead th');
     if (header?.closest('table') === this.table) {
       event.preventDefault();
-      const position = { row: Number(this.table.tBodies[0].rows[0]?.dataset.index ?? 0), column: header.cellIndex };
-      this.select({ ...position, row: 0 }, { row: this.rows.length - 1, column: header.cellIndex });
+      const row = this.table.classList.contains('parquet') ? this.cursor.row
+        : Number(this.table.tBodies[0].rows[0]?.dataset.index ?? 0);
+      const position = { row, column: header.cellIndex };
+      this.select({ ...position, row: 0 }, { row: this.rows.length - 1, column: header.cellIndex }, position);
       this.focus(position, true);
       return;
     }
@@ -184,7 +197,11 @@ class TableSelection {
     if (event.altKey) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.shiftKey) return;
-      if (event.key.toLowerCase() === 'a') {
+      if (event.key === ' ' && this.hasRows && this.table.classList.contains('parquet') &&
+          !event.target.closest('button')) {
+        event.preventDefault();
+        this.select({ ...this.cursor, row: 0 }, { ...this.cursor, row: this.rows.length - 1 }, this.cursor);
+      } else if (event.key.toLowerCase() === 'a') {
         event.preventDefault();
         this.selectAll();
       } else if (event.key.toLowerCase() === 'c' && this.range && this.hasRows) {
@@ -197,7 +214,7 @@ class TableSelection {
     if (!this.hasRows || event.target.closest('button')) return;
     if (event.shiftKey && event.key === ' ') {
       event.preventDefault();
-      this.select({ row: this.cursor.row, column: 0 }, { row: this.cursor.row, column: this.headers.length - 1 });
+      this.select({ row: this.cursor.row, column: 0 }, { row: this.cursor.row, column: this.headers.length - 1 }, this.cursor);
       return;
     }
     const directions = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };

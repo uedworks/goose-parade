@@ -35,3 +35,9 @@ test('signed numbers are preserved without parsing or rounding', () => {
   assert.equal(toTsv([numbers]), numbers.join('\t'));
   assert.equal(toTsv([['-1e3+1', '+1/2', '-2\n']]), "'-1e3+1\t'+1/2\t\"'-2\n\"");
 });
+
+test('detail copy keeps a multiline formula in one TSV field with either protection setting', () => {
+  const value = [['=1+1\n"回答"\t続き']];
+  assert.equal(toTsv(value), `"'=1+1\n""回答""\t続き"`);
+  assert.equal(toTsv(value, false), '"=1+1\n""回答""\t続き"');
+});

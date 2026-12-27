@@ -107,6 +107,694 @@ async function sha256(path) {
   return createHash('sha256').update(await readFile(path)).digest('hex');
 }
 
+async function setWidth(frame, index, value) {
+  const header = frame.locator('#preview th').nth(index);
+  await header.locator('.column-options').click();
+  if (value === null) await frame.locator('#reset-width').click();
+  else {
+    const input = frame.locator('#column-width');
+    await input.fill(String(value));
+    await input.press('Enter');
+  }
+  await frame.locator('#column-menu').waitFor({state:'hidden'});
+}
+
+async function checkWidth(frame, index, expected) {
+  const widths = await frame.locator('#preview th').nth(index).evaluate(th => {
+    const cells = [...th.closest('table').tBodies[0].rows].map(row =>
+      row.querySelector('[aria-colindex="' + (th.cellIndex + 1) + '"]') ?? row.cells[th.cellIndex]);
+    return [th, ...cells].map(cell => cell.getBoundingClientRect().width);
+  });
+  assert.ok(widths.every(w => Math.abs(w - expected) < 0.6), JSON.stringify({expected, widths}));
+}
+
+async function checkWidthMenu(frame, label) {
+  const header = frame.locator('#preview th').first();
+  await header.locator('.column-options').press('Enter');
+  const name = (await header.textContent()).trim() + ' ' + label;
+  const input = frame.getByRole('spinbutton', {name, exact: true});
+  await input.fill('104');
+  assert.ok(await input.evaluate(el => {
+    const menu = el.closest('[popover]');
+    const rect = menu.getBoundingClientRect();
+    return rect.left >= 0 && rect.right <= innerWidth && menu.scrollWidth <= menu.clientWidth &&
+      /64[〜–]1024 px/.test(document.getElementById('width-hint').textContent);
+  }));
+  await frame.locator('#apply-width').click();
+  await checkWidth(frame, 0, 104);
+  await setWidth(frame, 0, null);
+}
+
+async function setTableWrap(frame, wrap) {
+  if (await frame.locator('#display-all').isDisabled()) {
+    await frame.locator('#preview tbody td').first().click();
+  }
+  await frame.locator('#display-all').click();
+  await frame.locator(wrap ? '#wrap-all' : '#clip-all').click();
+}
+
+async function checkWideColumns(page, work) {
+  const { DuckDBInstance } = await import('./runtime/duckdb.cjs');
+  const db = await DuckDBInstance.create(':memory:');
+  const name = 'wide-columns.parquet';
+  const path = join(work, name);
+  const fields = Array.from({ length: 498 }, (_, i) => i === 249
+    ? "CASE WHEN i > 0 THEN 'a' || chr(10) || 'b' END AS multiline"
+    : `i * 1000 + ${i+1} AS field_${i+1}`);
+  try {
+    const conn = await db.connect();
+    try {
+      await conn.run(`COPY (SELECT i AS id, ${fields.join(',')}, 'end ' || i AS last_value_text
+        FROM range(1,101) AS t(i)) TO '${path.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+    } finally { conn.disconnectSync(); }
+  } finally { db.closeSync(); }
+  const hash = await sha256(path);
+  const frame = await openFromExplorer(page, name);
+  await waitForState(frame, 'ready');
+  const table = frame.locator('#preview');
+  const cell = (r, c) => table.locator(`tr[data-index="${r}"] td[aria-colindex="${c}"]`);
+  assert.equal(await table.getAttribute('aria-colcount'), '500');
+  assert.equal(await cell(0, 251).textContent(), 'a\nb');
+  // Count transient rows too. Short rows after the first tall one must
+  // still cover the viewport, and a keyboard target must not be skipped.
+  const coverage = await frame.evaluate(() => {
+    const {body} = tables.get('preview');
+    const original = data;
+    const create = body.createRow;
+    let count;
+    body.createRow = function(index) {
+      count++;
+      return create.call(this, index);
+    };
+    function inspect(tall) {
+      count = 0;
+      const rows = original.rows.map((row, i) => {
+        const copy = row.slice();
+        copy[250] = tall || i === 0 ? 'a\nb\nc\nd' : 'x';
+        return copy;
+      });
+      renderData({...original, rows});
+      const last = body.body.lastElementChild;
+      // The provisional bottom spacer must shrink if short rows require a second batch.
+      const expected = body.table.tHead.getBoundingClientRect().height + body.heights.reduce((a, b) => a + b, 0);
+      return {count, covered: last.getBoundingClientRect().bottom >= body.viewport.getBoundingClientRect().bottom,
+        scrollError: Math.abs(body.viewport.scrollHeight - expected)};
+    }
+    try {
+      const mixed = inspect(false);
+      const tall = inspect(true);
+      const target = body.reveal(70, 0);
+      return {mixed, tall, target: target?.cells[0].textContent};
+    } finally {
+      delete body.createRow;
+      renderData(original);
+    }
+  });
+  assert.ok(coverage.mixed.covered && coverage.tall.covered, JSON.stringify(coverage));
+  assert.ok(coverage.mixed.scrollError <= 2 && coverage.tall.scrollError <= 2, JSON.stringify(coverage));
+  assert.ok(coverage.tall.count < coverage.mixed.count, JSON.stringify(coverage));
+  assert.equal(coverage.target, '71');
+  // Compare sliding a window with a fresh row, including the colSpan gaps
+  // between offscreen columns that still determine the height.
+  const movement = await frame.evaluate(() => {
+    const original = data;
+    const {body} = tables.get('preview');
+    const view = body.viewport;
+    const shape = row => JSON.stringify(Array.from(row.cells, cell =>
+      [cell.colSpan, cell.getAttribute('aria-colindex'), cell.textContent]));
+    const rows = original.rows.map(row => row.map((value, i) =>
+      i > 3 && i % 5 < 3 ? value + '\nline' : value));
+    try {
+      renderData({...original, rows});
+      const anchor = body.cellAt(body.body.rows[0], 250);
+      const height = view.scrollHeight;
+      const step = Math.ceil(view.clientWidth * 0.65);
+      const right = view.scrollWidth - view.clientWidth;
+      let changed = 0;
+      for (const left of [step, 2*step, 3*step, 2*step, step, 0, right, right-step, right, 0]) {
+        const previous = body.columns;
+        view.scrollLeft = left;
+        body.render();
+        if (body.columns !== previous) changed++;
+        if (left <= 3*step && left > 0 && !anchor.isConnected) throw Error('Replaced unchanged column');
+        if (Math.abs(view.scrollHeight - height) > 2) throw Error('Height changed during horizontal scroll');
+        for (const row of [body.body.rows[0], body.body.lastElementChild]) {
+          if (shape(row) !== shape(body.createRow(Number(row.dataset.index)))) throw Error('Incorrect column gap');
+        }
+      }
+      return changed;
+    } finally {
+      view.scrollLeft = 0;
+      renderData(original);
+    }
+  });
+  assert.ok(movement > 2, 'move the horizontal window in both directions');
+  await setTableWrap(frame, false);
+  await page.keyboard.press('Escape');
+  assert.ok(await table.locator('tbody tr').first().locator('td').count() < 100);
+  const height = td => td.evaluate(c => c.parentElement.getBoundingClientRect().height);
+  async function checkOffscreenLine(column) {
+    // Compact rows don't need the offscreen multiline value for height.
+    // Verify the actual value and display index after scrolling it into view.
+    const target = cell(0, column);
+    await target.waitFor({ state: 'detached' });
+    await table.locator('th').nth(column - 1).evaluate(th => th.scrollIntoView({ inline: 'center' }));
+    assert.equal(await target.textContent(), 'a b');
+    await table.evaluate(t => { t.parentElement.scrollLeft = 0; });
+    await target.waitFor({ state: 'detached' });
+  }
+  await checkOffscreenLine(251);
+  // Only this wrapped column should affect the height when outside the window.
+  const compactHeight = await height(cell(0, 1));
+  await table.locator('th').nth(250).evaluate(th => th.scrollIntoView({inline:'center'}));
+  await cell(0, 251).click();
+  await frame.locator('#wrap-cells').click();
+  assert.equal(await table.locator('th .mode-icon.clip').count(), 499);
+  await table.evaluate(t => { t.parentElement.scrollLeft = 0; });
+  await cell(0, 1).waitFor();
+  assert.ok(await height(cell(0, 1)) > compactHeight);
+  assert.equal(await cell(0, 251).textContent(), 'a\nb');
+  await cell(0, 1).click();
+  await setTableWrap(frame, false);
+  await cell(0, 251).waitFor({state:'detached'});
+  await page.keyboard.press('Escape');
+  const single = await height(cell(0, 1));
+  await setTableWrap(frame, true);
+  const wrapped = await height(cell(0, 1));
+  assert.ok(wrapped > single);
+  assert.equal(await cell(0, 251).textContent(), 'a\nb');
+  await setTableWrap(frame, false);
+  await table.evaluate(t => { t.parentElement.scrollTop = 800; });
+  await cell(30, 1).waitFor();
+  const top = await table.evaluate(t => {
+    t.parentElement.scrollLeft = t.parentElement.scrollWidth;
+    return t.parentElement.scrollTop;
+  });
+  await cell(30, 500).waitFor();
+  assert.equal(await table.evaluate(t => t.parentElement.scrollTop), top);
+  assert.equal(await cell(30, 500).textContent(), 'end 31');
+  assert.ok(await cell(30, 500).evaluate(c => {
+    const header = c.closest('table').tHead.rows[0].cells[499];
+    return Math.abs(c.getBoundingClientRect().left - header.getBoundingClientRect().left) < 1;
+  }));
+  await cell(30, 500).click();
+  const anchorTop = () => cell(30, 500).evaluate(td => td.getBoundingClientRect().top);
+  const originalTop = await anchorTop();
+  const originalHeight = await height(cell(30, 500));
+  for (const wrap of [true, false]) {
+    await setTableWrap(frame, wrap);
+    assert.equal(await cell(30, 500).getAttribute('aria-selected'), 'true');
+    assert.ok(Math.abs(await anchorTop() - originalTop) <= 2, 'selected row moved on wrap change');
+    assert.equal(await cell(30, 251).count(), Number(wrap));
+    // A collapsed border contributes half a pixel less at the table edge.
+    const currentHeight = await height(cell(30, 500));
+    if (wrap) assert.ok(currentHeight > originalHeight && Math.abs(currentHeight - wrapped) < 1);
+    else assert.equal(currentHeight, originalHeight);
+  }
+  await cell(30, 500).click();
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.equal(await table.locator('td:focus').textContent(), '31498');
+  await page.keyboard.press('Shift+Space');
+  assert.deepEqual(await frame.evaluate(() => {
+    const selection = tables.get('preview');
+    const original = selection.copyRows;
+    let result;
+    try {
+      selection.copyRows = ([r]) => { result = [r.length, r[0], r[250], r[499]]; };
+      selection.copy();
+      return result;
+    } finally { selection.copyRows = original; }
+  }), [500, '31', 'a\nb', 'end 31']);
+  await frame.locator('#edit-start').click();
+  await cell(30, 500).click();
+  await page.keyboard.press('F2');
+  assert.equal(await frame.locator('#edit-value').inputValue(), 'end 31');
+  await frame.locator('#edit-value').fill('new\nvalue');
+  await frame.locator('#edit-apply').click();
+  assert.equal(await cell(30, 500).textContent(), 'new value');
+  assert.equal(await table.locator('td:focus').textContent(), 'new value');
+  assert.equal(await table.locator('td:focus').getAttribute('aria-colindex'), '500');
+  await setTableWrap(frame, true);
+  assert.equal(await cell(30, 500).textContent(), 'new\nvalue');
+  await frame.locator('#edit-undo').click();
+  assert.equal(await cell(30, 500).textContent(), 'end 31');
+  await frame.locator('#edit-exit').click();
+  const rightHeight = await height(cell(30, 500));
+  await table.evaluate(t => { t.parentElement.scrollLeft = 0; });
+  await cell(30, 1).waitFor();
+  assert.ok(rightHeight > single);
+  assert.equal(await height(cell(30, 1)), rightHeight);
+  // Widths must survive rebuilding the sorted page without mounting all 500
+  // columns. Keep one override on the far side of the horizontal window.
+  await setWidth(frame, 499, 144);
+  await setWidth(frame, 0, 128);
+  await setWidth(frame, 0, 129);
+  await checkWidth(frame, 0, 129);
+  await setWidth(frame, 0, 128);
+  await table.locator('.column-options').first().click();
+  await frame.locator('[data-sort="desc"]').click();
+  await table.locator('th[aria-sort="descending"]').waitFor();
+  assert.equal(await cell(0, 1).textContent(), '100');
+  await checkWidth(frame, 0, 128);
+  await checkWidth(frame, 499, 144);
+  assert.equal(await cell(0, 500).textContent(), 'end 100');
+  assert.ok(await table.locator('tbody tr').first().locator('td').count() < 100);
+  await table.evaluate(t => { t.parentElement.scrollLeft = t.parentElement.scrollWidth; });
+  await cell(0, 499).waitFor();
+  await checkWidth(frame, 499, 144);
+  await table.evaluate(t => { t.parentElement.scrollLeft = 0; });
+  await cell(0, 2).waitFor();
+  await checkWidth(frame, 0, 128);
+  // A filtered page may be too short for vertical virtualization.
+  await table.locator('.column-options').first().click();
+  await frame.locator('#operator').selectOption('eq');
+  await frame.locator('#filter-value').fill('42');
+  await frame.locator('#apply-filter').click();
+  await frame.waitForFunction(() => document.querySelector('#data-range').textContent === '1–1 / 1 行');
+  await setTableWrap(frame, false);
+  assert.equal(await cell(0, 251).count(), 0);
+  assert.equal(await cell(0, 1).textContent(), '42');
+  await setTableWrap(frame, true);
+  assert.equal(await cell(0, 251).textContent(), 'a\nb');
+  await checkWidth(frame, 0, 128);
+  await checkWidth(frame, 499, 144);
+  await cell(0, 500).click();
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await table.locator('td:focus').textContent(), '42498');
+  assert.equal(await cell(0, 500).textContent(), 'end 42');
+  await closeEditor(page, frame);
+  assert.equal(await sha256(path), hash);
+  console.log('500-column scrolling, wrapping, navigation, copy and edits passed');
+}
+
+async function checkCombinedView(page, work) {
+  const { DuckDBInstance } = await import('./runtime/duckdb.cjs');
+  const db = await DuckDBInstance.create(':memory:');
+  const name = 'combined-view.parquet';
+  const path = join(work, name);
+  const fields = Array.from({length: 124}, (_, i) => `i * 1000 + ${i+3} AS field_${i+3}`);
+  try {
+    const conn = await db.connect();
+    try {
+      await conn.run(`COPY (SELECT i AS id, i%2 AS team, i%7 AS score, ${fields.join(',')},
+        CASE WHEN i=1 THEN repeat('a', 4096) ELSE 'answer ' || i END AS Reply
+        FROM range(1,251) AS t(i)) TO '${path.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+    } finally { conn.disconnectSync(); }
+  } finally { db.closeSync(); }
+  const hash = await sha256(path);
+  const frame = await openFromExplorer(page, name);
+  await waitForState(frame, 'ready');
+  const q = id => frame.locator('#' + id);
+  const cell = (r, c) => frame.locator(`#preview tr[data-index="${r}"] td[aria-colindex="${c + 1}"]`);
+  const header = i => frame.locator('#preview th').nth(i);
+  const menu = i => header(i).locator('.column-options').click();
+  const range = text => frame.locator('#data-range').filter({hasText:text}).waitFor();
+  const copy = () => frame.evaluate(() => {
+    const selection = tables.get('preview');
+    const original = selection.copyRows;
+    let result;
+    try {
+      selection.copyRows = (rows, partial) => { result = { rows, partial }; };
+      selection.copy('headers');
+      return result;
+    } finally { selection.copyRows = original; }
+  });
+  assert.equal(await frame.locator('#show-columns, #columns-dialog, #pin-column, #detail-load, #sql-rows, #sql-count').count(), 0);
+  assert.equal(await frame.locator('#preview th').count(), 128);
+  await frame.evaluate(() => { window.firstPage = data; });
+  await cell(0, 3).click();
+  await page.keyboard.press('Shift+ArrowRight');
+  const selected = await copy();
+  assert.deepEqual(selected.rows, [['field_3', 'field_4'], ['1003', '1004']]);
+  assert.ok(!selected.partial);
+  const grip = frame.locator('#preview .width-grip').nth(4);
+  await grip.scrollIntoViewIfNeeded();
+  const bounds = await grip.boundingBox();
+  const dragX = bounds.x + 3;
+  const dragY = bounds.y + 6;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX - 120, dragY);
+  assert.equal(await q('width-guide').textContent(), '64 px');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.ok(await q('width-guide').isHidden() && await q('column-menu').isHidden());
+  assert.deepEqual(await copy(), selected);
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX + 50, dragY);
+  const width = parseInt(await q('width-guide').textContent(), 10);
+  await page.mouse.up();
+  await checkWidth(frame, 4, width);
+  assert.deepEqual(await copy(), selected);
+  await grip.dblclick();
+  assert.ok(await header(4).evaluate(th => !th.classList.contains('manual-width')));
+  // Keep widths and modes in original file order, even for offscreen cells.
+  await setWidth(frame, 4, 148);
+  await checkWidth(frame, 4, 148);
+  assert.equal(await frame.evaluate(() => window.firstPage === data), true);
+  assert.deepEqual(await copy(), selected);
+  await header(126).locator('.mode-icon').click();
+  await q('clip-cells').click();
+  await setWidth(frame, 127, 180);
+  await cell(0, 127).click();
+  assert.ok((await copy()).partial);
+  await q('show-details').click();
+  assert.match(await q('detail-position').textContent(), /^Reply · 表示順 1 行目 · 先頭部分のみ/);
+  assert.ok(await q('detail-copy').isDisabled());
+  await menu(0);
+  await q('operator').selectOption('in');
+  await q('filter-values').fill('1\n3\n5\n7\n9');
+  await q('apply-filter').click();
+  await range('1–5 / 5 行');
+  assert.equal(await q('detail-value').textContent(), '');
+  assert.ok(await q('detail-copy').isDisabled() && await q('show-details').isDisabled());
+  await menu(127);
+  await q('operator').selectOption('regex');
+  await q('filter-pattern').fill('[');
+  await q('filter-pattern').press('Enter');
+  await q('filter-error').filter({hasText:'正規表現が無効'}).waitFor();
+  assert.equal(await q('filter-pattern').inputValue(), '[');
+  await range('1–5 / 5 行');
+  await q('filter-pattern').fill('^answer [357]$');
+  await frame.evaluate(() => {
+    element('apply-filter').click();
+    element('cancel').click();
+  });
+  await waitForState(frame, 'cancelled');
+  assert.equal(await q('filter-pattern').inputValue(), '^answer [357]$');
+  await range('1–5 / 5 行');
+  assert.equal(await q('detail-value').textContent(), '');
+  assert.ok(await q('detail-copy').isDisabled());
+  await q('filter-pattern').press('Enter');
+  await range('1–3 / 3 行');
+  await cell(1, 127).click();
+  assert.equal(await q('detail-value').textContent(), 'answer 5');
+  assert.deepEqual((await copy()).rows, [['Reply'],['answer 5']]);
+  assert.ok(await q('detail-copy').isEnabled());
+  await checkWidth(frame, 127, 180);
+  assert.equal(await header(126).locator('.mode-icon.clip').count(), 1);
+  await q('clear-view').click();
+  await range('1–100 / 250 行');
+  assert.equal(await q('detail-value').textContent(), '');
+  assert.ok(await q('detail-copy').isDisabled());
+  await menu(1);
+  await q('operator').selectOption('in');
+  await q('filter-values').fill('1\n3');
+  await q('apply-filter').click();
+  await range('1–100 / 125 行');
+  await menu(127);
+  await q('operator').selectOption('regex');
+  await q('filter-pattern').fill('^answer [0-9]+$');
+  await q('apply-filter').click();
+  await range('1–100 / 124 行');
+  await menu(0);
+  await frame.locator('[data-sort="desc"]').click();
+  await frame.locator('#preview th[aria-sort="descending"]').waitFor();
+  await q('data-next').click();
+  await range('101–124 / 124 行');
+  assert.deepEqual(await frame.evaluate(() => data.rows.map(r => Number(r[0]))),
+    Array.from({length:24}, (_, n) => 49 - 2*n));
+  await cell(0, 127).click();
+  assert.equal(await q('detail-position').textContent(), 'Reply · 表示順 101 行目');
+  assert.equal(await q('detail-value').textContent(), 'answer 49');
+  await q('edit-start').click();
+  await cell(0, 127).click();
+  await page.keyboard.press('F2');
+  // An edit must never move to a different source row while the dialog is open.
+  await q('edit-value').fill('wrong row');
+  await frame.evaluate(() => {
+    const original = data.rowIds[0];
+    data.rowIds[0] = data.rowIds[1];
+    document.getElementById('edit-apply').click();
+    data.rowIds[0] = original;
+  });
+  await q('edit-dialog').waitFor({ state: 'hidden' });
+  assert.ok(await q('edit-save').isDisabled());
+  await cell(0, 127).click();
+  await page.keyboard.press('F2');
+  await q('edit-value').fill('revised\nanswer');
+  await q('edit-apply').click();
+  assert.equal(await q('detail-value').textContent(), 'revised\nanswer');
+  assert.deepEqual((await copy()).rows, [['Reply'],['revised\nanswer']]);
+  await q('edit-undo').click();
+  assert.equal(await q('detail-value').textContent(), 'answer 49');
+  await q('edit-exit').click();
+  await q('detail-close').click();
+  assert.ok(await cell(0, 127).evaluate(td => td === document.activeElement));
+  await checkWidth(frame, 127, 180);
+  await q('clear-view').click();
+  await range('1–100 / 250 行');
+  assert.equal(await header(126).locator('.mode-icon.clip').count(), 1);
+  await checkWidth(frame, 127, 180);
+  // Simulate host invalidation without modifying the original file.
+  await frame.evaluate(() => renderData({...data, revision: 'updated'}));
+  assert.equal(await frame.locator('#preview .manual-width').count(), 0);
+  assert.equal(await frame.locator('#preview .mode-icon.clip').count(), 0);
+  await setWidth(frame, 0, 96);
+  await setWidth(frame, 1, 64);
+  await setWidth(frame, 2, 112);
+  // Replay shorter pages with the same schema and original column numbers.
+  for (const count of [100, 41, 40, 1, 0]) {
+    await frame.evaluate(n => renderData({...data, rows: data.rows.slice(0, n)}), count);
+    assert.equal(await q('preview').evaluate(t => t.parentElement.classList.contains('virtual')), count > 40);
+    if (count === 0) {
+      assert.ok(await q('show-details').isDisabled());
+      assert.ok(await q('wrap-cells').isDisabled() && await q('display-all').isDisabled());
+    }
+    for (const [i, width] of [96, 64, 112].entries()) await checkWidth(frame, i, width);
+  }
+  await frame.evaluate(() => renderData({...data, columns: data.columns.map((c, i) =>
+    i === 1 ? {...c, name: 'renamed'} : c)}));
+  assert.equal(await frame.locator('#preview .manual-width').count(), 0);
+  await closeEditor(page, frame);
+  assert.equal(await sha256(path), hash);
+  console.log('Combined Parquet display, widths, cell details, list and regex filters, sorting and paging passed.');
+}
+
+async function checkWrapping(page, work, capture) {
+  const { DuckDBInstance } = await import('./runtime/duckdb.cjs');
+  const db = await DuckDBInstance.create(':memory:');
+  const name = 'wrapping.parquet';
+  const path = join(work, name);
+  try {
+    const conn = await db.connect();
+    try {
+      await conn.run(`COPY (SELECT i, CASE i WHEN 5 THEN NULL WHEN 6 THEN '' WHEN 7 THEN 'NULL'
+        WHEN 8 THEN '  <b>日本語</b>' || chr(9) || '"test"' WHEN 9 THEN '=1+1'
+        ELSE 'line ' || i || chr(10) || 'next' END AS lines,
+        repeat('a',3999) || CASE i WHEN 1 THEN '…' ELSE '🪿' END AS answer
+        FROM range(141) AS t(i)) TO '${path.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+    } finally { conn.disconnectSync(); }
+  } finally { db.closeSync(); }
+  const hash = await sha256(path);
+  const frame = await openFromExplorer(page, name);
+  await waitForState(frame, 'ready');
+  const toggle = frame.getByRole('button', { name: '折り返し', exact: true });
+  const clip = frame.locator('#clip-cells');
+  const cell = (row, column) => frame.locator(`#preview tr[data-index="${row}"] td`).nth(column);
+  assert.ok(await toggle.isDisabled() && await clip.isDisabled() && await frame.locator('#display-all').isDisabled());
+  assert.equal(await cell(0, 1).textContent(), 'line 0\nnext');
+  const icon = frame.locator('#preview th .mode-icon').nth(1);
+  await icon.click();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(await frame.locator('#display-column').textContent(), await frame.locator('#preview th').nth(1).textContent());
+  await clip.click();
+  assert.equal(await clip.getAttribute('aria-pressed'), 'true');
+  assert.equal(await cell(0, 1).evaluate(td => getComputedStyle(td).verticalAlign), 'top');
+  await capture('column-display');
+  assert.ok((await icon.getAttribute('aria-label')).endsWith('1行で省略'));
+  assert.equal(await cell(0, 1).textContent(), 'line 0 next');
+  assert.equal(await cell(0, 2).evaluate(td => getComputedStyle(td).whiteSpace), 'pre-wrap');
+  await setWidth(frame, 1, 80);
+  await checkWidth(frame, 1, 80);
+  assert.ok(await cell(0, 1).evaluate(td => td.scrollWidth > td.clientWidth));
+  await setWidth(frame, 1, 200);
+  assert.ok(await cell(0, 1).evaluate(td => td.scrollWidth <= td.clientWidth));
+  await setWidth(frame, 1, null);
+  await cell(0, 1).click();
+  await page.keyboard.press('Control+Space');
+  assert.equal(await frame.locator('#preview th[aria-selected]').count(), 1);
+  await page.keyboard.press('Alt+ArrowUp');
+  assert.ok(await clip.evaluate(button => document.activeElement === button));
+  await toggle.press('Space');
+  assert.equal(await cell(0, 1).textContent(), 'line 0\nnext');
+  await cell(0, 0).click();
+  await page.keyboard.press('Shift+ArrowRight');
+  await clip.click();
+  assert.equal(await frame.locator('#preview th .mode-icon.clip').count(), 1);
+  assert.equal(await cell(0, 0).getAttribute('aria-selected'), 'true');
+  assert.equal(await cell(0, 1).getAttribute('aria-selected'), 'true');
+  await setTableWrap(frame, true);
+  assert.equal(await cell(0, 1).textContent(), 'line 0\nnext');
+  await setTableWrap(frame, false);
+  await page.keyboard.press('Escape');
+  assert.ok(await clip.isDisabled());
+  assert.equal(await cell(0, 1).textContent(), 'line 0 next');
+  assert.equal(await cell(0, 2).textContent(), await cell(1, 2).textContent());
+  const previewWarning = '先頭部分のみ。表の表示上限は 1 セル 4,000 文字相当です。';
+  assert.ok((await cell(0, 2).getAttribute('title')).startsWith(previewWarning));
+  assert.ok((await cell(0, 2).getAttribute('aria-label')).startsWith(previewWarning));
+  assert.equal(await cell(1, 2).getAttribute('title'), null);
+  assert.equal(await cell(1, 2).getAttribute('aria-label'), null);
+  const detail = frame.locator('#cell-details');
+  const show = frame.locator('#show-details');
+  const text = frame.locator('#detail-value');
+  const position = frame.locator('#detail-position');
+  const copyCell = () => frame.evaluate(() => {
+    const selection = tables.get('preview');
+    const original = selection.copyRows;
+    let result = null;
+    try {
+      selection.copyRows = (rows, partial) => { result = [rows, partial, protectFormulas.checked]; };
+      element('detail-copy').click();
+      return result;
+    } finally { selection.copyRows = original; }
+  });
+  assert.ok(await detail.isHidden() && await show.isDisabled());
+  await cell(4, 1).click();
+  await show.click();
+  assert.equal(await text.textContent(), 'line 4\nnext');
+  await capture('cell-details');
+  assert.deepEqual(await copyCell(), [[['line 4\nnext']], false, true]);
+  for (const [label, value] of [['NULL', 'NULL'], ['空文字', ''], ['文字列', 'NULL']]) {
+    await page.keyboard.press('Shift+ArrowDown');
+    assert.ok((await position.textContent()).endsWith(' · ' + label));
+    assert.deepEqual(await copyCell(), [[[value]], false, true]);
+  }
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await text.textContent(), '  <b>日本語</b>\t"test"');
+  assert.equal(await text.locator('b').count(), 0);
+  await page.keyboard.press('ArrowDown');
+  await frame.locator('#protect-formulas').uncheck();
+  assert.match(await frame.locator('#detail-hint').textContent(), /数式対策オフ/);
+  assert.deepEqual(await copyCell(), [[['=1+1']], false, false]);
+  await frame.locator('#protect-formulas').check();
+  assert.deepEqual(await copyCell(), [[['=1+1']], false, true]);
+  await cell(0, 2).click();
+  assert.equal(await copyCell(), null);
+  assert.ok((await position.textContent()).includes(previewWarning));
+  assert.equal(await frame.locator('#detail-load').count(), 0);
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await copyCell(), [[['a'.repeat(3999) + '…']], false, true]);
+  const size = await cell(0, 2).evaluate(td => ({
+    scroll: td.scrollWidth, width: td.clientWidth, content: parseFloat(getComputedStyle(td).width),
+    overflow: getComputedStyle(td).textOverflow, limit: 32 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  // A collapsed table border contributes half a CSS pixel to the measured cell.
+  assert.ok(size.scroll > size.width && size.overflow === 'ellipsis' && size.content <= size.limit + 0.5, JSON.stringify(size));
+  assert.equal(await position.textContent(), 'answer · 表示順 2 行目');
+  assert.equal(await text.textContent(), 'a'.repeat(3999) + '…');
+  await page.keyboard.press('Escape');
+  assert.ok(await detail.isHidden());
+  assert.equal(await text.textContent(), '');
+  assert.ok(await cell(1, 2).evaluate(td => td === document.activeElement));
+  await cell(3, 1).click();
+  await page.keyboard.press('Shift+ArrowDown');
+  const copy = () => frame.evaluate(() => {
+    const selection = tables.get('preview');
+    const original = selection.copyRows;
+    let result;
+    try {
+      selection.copyRows = (rows, partial) => { result = [rows, partial]; };
+      selection.copy();
+      return result;
+    } finally { selection.copyRows = original; }
+  });
+  assert.deepEqual(await copy(), [[['line 3\nnext'], ['line 4\nnext']], false]);
+  const anchor = () => cell(4, 1).evaluate(td => td.getBoundingClientRect().top -
+    td.closest('table').tHead.getBoundingClientRect().bottom);
+  const before = await anchor();
+  await setTableWrap(frame, true);
+  await delay(500);
+  assert.ok(Math.abs(await anchor() - before) <= 2, 'the selected row stays in place');
+  assert.equal(await cell(4, 1).textContent(), 'line 4\nnext');
+  assert.ok(await cell(4, 2).evaluate(td =>
+    td.clientHeight > 100 && td.scrollHeight <= td.clientHeight + 1 &&
+    td.scrollWidth <= td.clientWidth + 1 && td.textContent === 'a'.repeat(3999) + '…'),
+    'the full received preview fits when wrapped');
+  assert.deepEqual(await copy(), [[['line 3\nnext'], ['line 4\nnext']], false]);
+  await setTableWrap(frame, false);
+  await cell(0, 2).click();
+  assert.equal((await copy())[1], true);
+  await show.click();
+  await frame.locator('#edit-start').click();
+  await page.keyboard.press('Enter');
+  assert.ok(await frame.locator('#edit-dialog').isHidden());
+  await cell(1, 2).click();
+  await page.keyboard.press('Enter');
+  await frame.locator('#edit-value').fill('a\nb');
+  await frame.locator('#edit-apply').click();
+  assert.equal(await cell(1, 2).textContent(), 'a b');
+  assert.equal(await text.textContent(), 'a\nb');
+  await page.keyboard.press('Enter');
+  await frame.locator('#edit-value').press('Escape');
+  assert.ok(await detail.isVisible() && await frame.locator('#edit-dialog').isHidden());
+  await frame.locator('#preview .column-options').nth(2).click();
+  assert.ok(await frame.locator('#operator').isDisabled());
+  assert.ok(await frame.locator('[data-sort="desc"]').isDisabled());
+  await page.keyboard.press('Escape');
+  await setWidth(frame, 2, 160);
+  assert.ok(await detail.isVisible());
+  await checkWidth(frame, 2, 160);
+  await setTableWrap(frame, true);
+  assert.equal(await cell(1, 2).textContent(), 'a\nb');
+  await checkWidth(frame, 2, 160);
+  await setWidth(frame, 2, null);
+  assert.equal(await text.textContent(), 'a\nb');
+  await frame.locator('#edit-undo').click();
+  await frame.locator('#edit-exit').click();
+  // Count even transient rows. Pruning after layout still allocates every cell.
+  assert.equal(await text.textContent(), 'a'.repeat(3999) + '…');
+  await frame.locator('#detail-close').click();
+  await frame.evaluate(() => {
+    const body = tables.get('preview').body;
+    const create = body.createRow;
+    const roles = [];
+    body.createRow = function(index) {
+      roles.push(this.table.getAttribute('role'));
+      return create.call(this, index);
+    };
+    window.finishRowRoles = () => {
+      delete body.createRow;
+      return roles;
+    };
+  });
+  await frame.locator('#data-next').click();
+  await frame.getByText('101–141 / 141 行', { exact: true }).waitFor();
+  assert.equal(await frame.locator('#preview th .mode-icon.clip').count(), 0);
+  assert.deepEqual(await frame.evaluate(() => window.finishRowRoles()), ['grid']);
+  await cell(0, 0).press('ArrowDown');
+  assert.equal(await cell(1, 0).evaluate(td => td === document.activeElement && td.textContent === '101'), true);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await cell(0, 0).evaluate(td => td === document.activeElement), true);
+  assert.equal(await frame.evaluate(() => tables.get('preview').body.reveal(40)?.cells[0].textContent), '140');
+  await frame.evaluate(() => { tables.get('preview').body.reveal(0); });
+  await frame.locator('#schema-tab').click();
+  await frame.locator('#data-tab').click();
+  assert.equal(await frame.locator('#preview th .mode-icon.clip').count(), 0);
+  await setTableWrap(frame, false);
+  assert.equal(await cell(0, 1).textContent(), 'line 100 next');
+  assert.ok(await frame.locator('#preview').evaluate(table => table.parentElement.classList.contains('virtual')));
+  await frame.locator('#preview .column-options').first().click();
+  await frame.locator('#operator').selectOption('gt');
+  await frame.locator('#filter-value').fill('100');
+  await frame.locator('#apply-filter').click();
+  await frame.getByText('1–40 / 40 行', { exact: true }).waitFor();
+  assert.equal(await frame.locator('#preview tbody tr').count(), 40);
+  assert.equal(await cell(0, 1).textContent(), 'line 101 next');
+  await setTableWrap(frame, true);
+  assert.equal(await cell(0, 1).textContent(), 'line 101\nnext');
+  await frame.locator('#preview .column-options').first().click();
+  await frame.locator('[data-sort="desc"]').click();
+  await frame.locator('#preview th[aria-sort="descending"]').waitFor();
+  assert.equal(await cell(0, 1).textContent(), 'line 140\nnext');
+  assert.equal(await frame.locator('#preview th .mode-icon.clip').count(), 0);
+  await closeEditor(page, frame);
+  assert.equal(await sha256(path), hash);
+  console.log('Parquet wrapping, selection, copy, edit boundaries and paging passed.');
+}
+
 const { stdout: codePath } = await run('which', ['code']);
 const cli = await realpath(codePath.trim());
 const code = resolve(dirname(cli), '../../../MacOS/Code');
@@ -294,6 +982,17 @@ try {
     await preview.selectOption({ label: removed });
     await waitForState(multi, 'ready');
     assert.equal(await multi.locator('#preview tbody tr').count(), 7);
+    const currentId = await preview.inputValue();
+    const otherId = await preview.evaluate(select => [...select.options].find(o => o.value !== select.value).value);
+    await setTableWrap(multi, false);
+    await preview.selectOption(otherId);
+    await waitForState(multi, 'ready');
+    assert.ok(await multi.locator('#preview th').count() > 1);
+    assert.equal(await multi.locator('#preview th .mode-icon').first().evaluate(icon => icon.classList.contains('clip')), false);
+    await preview.selectOption(currentId);
+    await waitForState(multi, 'ready');
+    assert.ok(await multi.locator('#preview th').count() > 1);
+    assert.equal(await multi.locator('#preview th .mode-icon').first().evaluate(icon => icon.classList.contains('clip')), true);
     await multi.locator('#sql-tab').click();
     await multi.locator('#sources-trigger').click();
     await menu.getByRole('button', { name: 'returns_02 を一覧から外す' }).click();
@@ -340,6 +1039,8 @@ try {
     return multi;
   }
 
+  await checkCombinedView(page, work);
+  await checkWrapping(page, work, capture);
   const populated = await openFromExplorer(page, files[0][1]);
   await waitForState(populated, 'ready');
   assert.equal(await populated.locator('#status[role="status"], #sql-source-message[role="status"]').count(), 2);
@@ -355,6 +1056,10 @@ try {
 
   await page.setViewportSize({ width: 600, height: 670 });
   await populated.waitForFunction(() => innerWidth <= 620);
+  await checkWidthMenu(populated, '列幅');
+  await setTableWrap(populated, true);
+  await setTableWrap(populated, false);
+  await page.keyboard.press('Escape');
   await checkBrand(populated, false);
   await capture('brand-compact');
   await page.setViewportSize({ width: 900, height: 670 });
@@ -502,9 +1207,120 @@ try {
   await populated.locator('#filter-value').fill('1048576');
   await populated.locator('#apply-filter').click();
   await populated.getByText('条件に一致する行がありません。').waitFor();
+  await setWidth(populated, 0, 175);
+  await checkWidth(populated, 0, 175);
+  await setWidth(populated, 0, null);
   await populated.locator('#clear-view').click();
   await populated.getByText('1–100 / 1,048,576 行', { exact: true }).waitFor();
   assert.equal(await grid.locator('tbody td').first().innerText(), '1');
+
+  const values = populated.locator('#filter-values');
+  const applyList = populated.locator('#apply-filter');
+  await column.click();
+  await populated.locator('#operator').selectOption('in');
+  assert.ok(await applyList.isDisabled());
+  await values.fill(Array.from({length:101}, (_,i) => i + 1).join('\n'));
+  assert.ok(await applyList.isDisabled());
+  await values.fill('1048576\r\n1\r\n\r\n1');
+  assert.equal(await populated.locator('#filter-count').innerText(), '2 件 / 上限 100 件');
+  await applyList.click();
+  await populated.getByText('1–2 / 2 行', {exact:true}).waitFor();
+  assert.deepEqual(await grid.locator('tbody td:first-child').allTextContents(), ['1','1048576']);
+  await column.click();
+  await values.fill('1\n1\n\ninvalid');
+  await applyList.click();
+  await populated.locator('#filter-error').filter({hasText:'4 行目'}).waitFor();
+  assert.equal(await values.evaluate(t => t.value.slice(t.selectionStart, t.selectionEnd)), 'invalid');
+  assert.deepEqual(await grid.locator('tbody td:first-child').allTextContents(), ['1','1048576']);
+  await values.fill('2\n3');
+  await applyList.click();
+  await grid.locator('tbody td:first-child').getByText('2', {exact:true}).waitFor();
+  await column.click();
+  assert.equal(await values.inputValue(), '2\n3');
+  await populated.locator('#operator').selectOption('contains-any');
+  await values.fill('1048576\n1048575');
+  await applyList.click();
+  await grid.locator('tbody td:first-child').getByText('1048575', {exact:true}).waitFor();
+  await column.click();
+  await populated.locator('#operator').selectOption('contains-all');
+  await values.fill('104857\n76');
+  await applyList.click();
+  await populated.getByText('1–1 / 1 行', {exact:true}).waitFor();
+  assert.equal(await grid.locator('tbody td').first().innerText(), '1048576');
+  await column.click();
+  await populated.locator('#clear-filter').click();
+  await populated.getByText('1–100 / 1,048,576 行', {exact:true}).waitFor();
+
+  const pattern = populated.locator('#filter-pattern');
+  const filterError = populated.locator('#filter-error');
+  await column.click();
+  await populated.locator('#operator').selectOption('regex');
+  assert.ok(await applyList.isDisabled());
+  assert.match(await populated.locator('#regex-hint').innerText(), /RE2.*大小文字/);
+  assert.equal(await pattern.evaluate(node => node.tagName), 'INPUT');
+  const pastePattern = text => pattern.evaluate((node, value) => {
+    node.select();
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', value);
+    return !node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+  }, text);
+  for (const newline of ['\n','\r\n','\r']) {
+    assert.ok(await pastePattern(' ^42$ ' + newline));
+    assert.equal(await pattern.inputValue(),' ^42$ ');
+    assert.ok(await applyList.isEnabled());
+  }
+  for (const bad of ['a\nb','a\r\nb','a\n\n','a\r\r']) {
+    assert.ok(await pastePattern(bad));
+    assert.equal(await pattern.inputValue(),' ^42$ ');
+    assert.ok(await applyList.isDisabled());
+    assert.match(await filterError.innerText(), /1 行/);
+  }
+  for (const n of [511,512,513]) {
+    await pastePattern('あ'.repeat(n-2) + '😀\n');
+    assert.equal((await pattern.inputValue()).length,n);
+    assert.equal(await applyList.isDisabled(),n > 512);
+  }
+  await pattern.fill('a'.repeat(513));
+  assert.equal((await pattern.inputValue()).length,513);
+  assert.ok(await applyList.isDisabled());
+  assert.match(await filterError.innerText(), /512/);
+  await pattern.fill('^104857[56]$');
+  assert.equal(await pattern.evaluate(node => {
+    let clicks = 0;
+    const count = e => { clicks++; e.stopImmediatePropagation(); };
+    const apply = document.getElementById('apply-filter');
+    apply.addEventListener('click', count, true);
+    node.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true}));
+    apply.removeEventListener('click', count, true);
+    return clicks;
+  }),0);
+  await applyList.click();
+  await populated.getByText('1–2 / 2 行', {exact:true}).waitFor();
+  assert.deepEqual(await grid.locator('tbody td:first-child').allTextContents(), ['1048575','1048576']);
+  await column.click();
+  assert.equal(await pattern.inputValue(), '^104857[56]$');
+  await pattern.fill('bad[');
+  await applyList.click();
+  await filterError.filter({hasText:'正規表現が無効'}).waitFor();
+  assert.doesNotMatch(await filterError.innerText(), /bad/);
+  assert.equal(await pattern.inputValue(), 'bad[');
+  assert.equal(await pattern.getAttribute('aria-invalid'), 'true');
+  assert.deepEqual(await grid.locator('tbody td:first-child').allTextContents(), ['1048575','1048576']);
+  await pastePattern('^42$\r\n');
+  assert.equal(await pattern.inputValue(),'^42$');
+  assert.equal(await pattern.getAttribute('aria-invalid'), 'false');
+  await pattern.press('Enter');
+  await populated.getByText('1–1 / 1 行', {exact:true}).waitFor();
+  assert.equal(await grid.locator('tbody td').first().innerText(), '42');
+  await populated.locator('#edit-start').click();
+  await column.click();
+  assert.ok(await pattern.isDisabled());
+  assert.ok(await applyList.isDisabled());
+  await page.keyboard.press('Escape');
+  await populated.locator('#edit-exit').click();
+  await column.click();
+  await populated.locator('#clear-filter').click();
+  await populated.getByText('1–100 / 1,048,576 行', {exact:true}).waitFor();
 
   await populated.getByRole('tab', { name: 'Schema' }).press('Enter');
   assert.deepEqual(await populated.locator('#schema-table tbody tr').allTextContents(),
@@ -947,11 +1763,25 @@ try {
   assert.ok(await empty.locator('#protect-formulas').isChecked());
   assert.equal(await empty.locator('#status').innerText(), '0 行 · 5 列 · 812 バイト');
   assert.ok(await empty.locator('#empty').isVisible());
+  assert.equal(await empty.locator('#preview th').count(), 5);
+  assert.ok(await empty.evaluate(() => !tables.get('preview').range));
+  assert.ok(await empty.locator('#wrap-cells').isDisabled());
+  assert.equal(await empty.locator('#preview tbody tr').count(), 0);
   await closeEditor(page, empty);
 
   const interrupted = await openFromExplorer(page, files[2][1]);
-  // A warm read can finish during Playwright's wait for two stable frames.
-  await interrupted.getByRole('button', { name: '中断' }).dispatchEvent('click', {}, { timeout: 5000 });
+  // A warm read can finish before Playwright attaches. If it has, reload
+  // the same source and cancel in the same task as the read request.
+  await interrupted.waitForFunction(() => {
+    if (document.querySelector('#status[data-state="ready"]')) {
+      document.querySelector('#preview-source').dispatchEvent(new Event('change'));
+    }
+    if (typeof pending === 'undefined' || pending?.type !== 'data') return false;
+    const button = document.querySelector('button#cancel:not([hidden])');
+    if (button?.textContent !== '中断') return false;
+    button.click();
+    return true;
+  }, undefined, { polling: 5, timeout: 5000 });
   await waitForState(interrupted, 'cancelled');
   await interrupted.locator('#sql-tab').click();
   await interrupted.locator('#query').fill('SELECT 1 AS result');
@@ -963,8 +1793,13 @@ try {
   await interrupted.locator('#sql-tab').click();
   await interrupted.locator('#query').fill('SELECT SUM((a.row_id + b.row_id) % 17) FROM data a CROSS JOIN data b');
   await interrupted.locator('#run').click();
-  await interrupted.locator('#data-tab').click();
-  await interrupted.locator('#cancel').click({ timeout: 5000 });
+  await interrupted.evaluate(() => {
+    document.querySelector('#data-tab').click();
+    if (pending?.type !== 'sql' || currentTab !== 'data' || cancel.hidden) {
+      throw new Error('Expected a cancellable SQL query in Data: ' + document.querySelector('#status').textContent);
+    }
+    cancel.click();
+  });
   await waitForState(interrupted, 'cancelled');
   assert.match(await interrupted.locator('#status').innerText(), /^SQL .*Data/);
   await interrupted.locator('#retry').click();
@@ -977,6 +1812,8 @@ try {
   assert.match(await reopened.locator('#status').innerText(), /^30,000 行 · 5 列/);
   assert.equal(await reopened.locator('#preview').getAttribute('aria-rowcount'), '101');
   await closeEditor(page, reopened);
+
+  await checkWideColumns(page, work);
 
   const edit = await openFromExplorer(page, 'edit-source.parquet');
   await waitForState(edit, 'ready');
@@ -1074,11 +1911,22 @@ try {
   await csvEditor.first().click();
   const csv = await findEditor(page);
   await waitForState(csv, 'ready');
+  assert.equal(await csv.locator('#preview .width-grip').count(), 0);
+  await csv.locator('#preview .column-options').first().click();
+  assert.ok(await csv.locator('#width-controls').isHidden());
+  await page.keyboard.press('Escape');
   assert.ok(await csv.locator('#csv-header').isChecked());
   assert.ok(await csv.locator('#csv-text').isChecked());
   assert.ok(await csv.locator('#data-pages').isHidden());
   assert.ok(await csv.locator('#data-range').isVisible());
   assert.equal(await csv.locator('#preview tbody td').first().innerText(), '0004');
+  assert.ok(await csv.locator('#wrap-option').isHidden());
+  await csv.locator('#preview .column-options').first().click();
+  assert.ok(await csv.locator('#multi-options').evaluate(group => group.hidden && group.disabled));
+  assert.ok(await csv.locator('#regex-option').evaluate(option => option.hidden && option.disabled));
+  await page.keyboard.press('Escape');
+  assert.ok(await csv.locator('#show-details').isHidden());
+  assert.equal(await csv.locator('#preview td.single-line, #preview .mode-icon').count(), 0);
   await capture('csv');
   const csvLabel = csv.locator('#preview tbody tr').first().locator('td').nth(1);
   await csv.locator('#edit-start').click();
@@ -1386,6 +2234,17 @@ ORDER BY 価格`);
   const runEnglish = english.getByRole('button', { name: 'Run', exact: true });
   assert.match(await english.locator('#sql-limit').innerText(), /copy.*CSV.*first 100 rows/);
   await english.locator('body.vscode-light').waitFor();
+  await english.locator('#data-tab').click();
+  await checkWidthMenu(english, 'Column width');
+  const englishWrap = english.getByRole('button', { name: 'Wrap text', exact: true });
+  await english.locator('#preview th .mode-icon').first().click();
+  await english.getByRole('button', { name: 'Single line', exact: true }).click();
+  assert.equal(await englishWrap.getAttribute('aria-pressed'), 'false');
+  await englishWrap.click();
+  assert.equal(await englishWrap.getAttribute('aria-pressed'), 'true');
+  assert.ok(await english.getByRole('button', { name: 'Apply to entire table' }).isEnabled());
+  await english.locator('#sql-tab').click();
+  assert.ok(await englishWrap.isHidden());
   const amber = 'rgb(255, 176, 68)';
   await checkBrand(english, true);
   await english.locator('#query').fill('SELECT 1 AS result');

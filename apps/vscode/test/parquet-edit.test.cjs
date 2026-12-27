@@ -45,6 +45,24 @@ test('save as applies filtered, sorted physical rows and preserves precision, or
   assert.deepEqual(await readFile(path), bytes);
 });
 
+test('Save As after combining list and regex filters edits only the selected physical row', async t => {
+  const {file, data, path, out, save} = await setup(t);
+  const bytes = await readFile(path);
+  const result = await readData(file, signal(), '0', {
+    filters: [{column:0, op:'in', value:'1\n3\n4'}, {column:2, op:'regex', value:'^-?[0-9]+$'}],
+    sort: {column:0, direction:'desc'},
+  });
+  assert.ok(result.rows.length > 1);
+  const index = result.rowIds.findIndex((id,i) => Number(id) !== i);
+  assert.notEqual(index, -1);
+  const row = result.rowIds[index];
+  assert.deepEqual(data.rows[Number(row)],result.rows[index]);
+  await save([{row, column:1, value:'updated\nanswer'}]);
+  data.rows[Number(row)][1] = 'updated\nanswer';
+  assert.deepEqual((await readData(out, signal(), '0')).rows, data.rows);
+  assert.deepEqual(await readFile(path), bytes);
+});
+
 const patch = { row: '0', column: 0, value: '123' };
 test('editing refuses existing output, aliases, nonlocal destinations and stale revisions', async (t) => {
   const { path, save, out } = await setup(t);
@@ -115,4 +133,90 @@ test('equivalent input does not consume the edit limit or round precise values',
     assert.equal(sameCell(type, original, equivalent), true, type);
     assert.equal(sameCell(type, original, changed), false, type);
   }
+});
+
+test('only truncated Parquet previews are marked and rejected, even after changing pages', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'goose-parade-preview-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, 'input.parquet');
+  const out = join(dir, 'copy.parquet');
+  const db = await require('../runtime/duckdb.cjs').DuckDBInstance.create(':memory:');
+  try {
+    const c = await db.connect();
+    try {
+      await c.run(`COPY (SELECT i, repeat('a', 3999) || CASE i
+        WHEN 0 THEN '' WHEN 1 THEN '…' WHEN 2 THEN '🪿' WHEN 3 THEN 'xy' ELSE '' END AS answer,
+        CASE WHEN i=100 THEN repeat('🪿', 2001) ELSE NULL END AS other
+        FROM range(101) AS t(i)) TO '${input.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+      const sources = new Sources();
+      await sources.add([uri(input)]);
+      const file = sources.get('1');
+      const first = await readData(file, signal(), '0');
+      assert.deepEqual(first.shortened, { 2: { 1: true }, 3: { 1: true } });
+      assert.equal(first.rows[0][1].length, 3999);
+      assert.equal(first.rows[1][1], 'a'.repeat(3999) + '…');
+      assert.equal(first.rows[2][1], first.rows[1][1]);
+      assert.equal(first.rows[3][1], 'a'.repeat(3999) + 'x…');
+      const next = await readData(file, signal(), '1');
+      assert.deepEqual(next.shortened, { 0: { 2: true } });
+      const save = changes => saveEditedParquet(file, next.revision, changes, uri(out), signal());
+      const allowed = { row: '1', column: 1, value: 'new' };
+      for (const [row, column] of [['2', 1], ['3', 1], ['100', 2]]) {
+        await assert.rejects(save([allowed, { row, column, value: null }]), { code: 'edit-value' });
+        assert.deepEqual(await readdir(dir), ['input.parquet']);
+      }
+      await save([allowed, { row: '2', column: 2, value: 'ok' }]);
+      const result = await c.runAndReadAll(`SELECT answer, other FROM read_parquet($1) WHERE i IN (1,2) ORDER BY i`, [out]);
+      assert.deepEqual(result.getRows(), [['new', null], ['a'.repeat(3999) + '🪿', 'ok']]);
+    } finally { c.disconnectSync(); }
+  } finally { db.closeSync(); }
+});
+
+test('wide Parquet sorting preserves source row IDs for one page and orders across page boundaries', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'goose-parade-wide-sort-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, 'wide.parquet');
+  const out = join(dir, 'edited.parquet');
+  const db = await require('../runtime/duckdb.cjs').DuckDBInstance.create(':memory:');
+  try {
+    const c = await db.connect();
+    try {
+      const fields = Array.from({ length: 126 }, (_, k) => 'i AS col' + k);
+      const result = await c.run(`COPY (SELECT i, ${fields.join(',')},
+        CASE WHEN i % 7 = 0 THEN NULL ELSE i % 5 END AS seq
+        FROM range(101) AS t(i)) TO '${input.replaceAll("'", "''")}' (FORMAT PARQUET)`);
+      result.closeSync();
+    } finally { c.disconnectSync(); }
+  } finally { db.closeSync(); }
+
+  const sources = new Sources();
+  await sources.add([uri(input)]);
+  const file = sources.get('1');
+  const sort = { column: 127, direction: 'desc' };
+  const byId = (n) => [{ column: 0, op: 'lt', value: String(n) }];
+  for (const n of [0, 1, 100, 101]) {
+    const view = { filters: byId(n), sort };
+    const first = await readData(file, signal(), '0', view);
+    assert.equal(first.hasNext, n > 100);
+    assert.equal(first.matchCount, String(n));
+    // The path-based reader has no edit IDs and always orders before LIMIT.
+    const reference = await readData(input, signal(), '0', view);
+    assert.deepEqual(first.rows, reference.rows);
+    assert.deepEqual(first.rowIds, first.rows.map(row => row[0]));
+    if (first.hasNext) {
+      const last = await readData(file, signal(), '1', view);
+      assert.deepEqual(last.rowIds, ['98']);
+    }
+  }
+  const page = await readData(file, signal(), '999', {
+    filters: [{ column: 0, op: 'gte', value: '1' }], sort: { ...sort, direction: 'asc' },
+  });
+  assert.equal(page.index, '0');
+  assert.equal(page.rowIds[0], '5');
+  assert.equal(page.rowIds.at(-1), '98');
+  await saveEditedParquet(file, page.revision,
+    [{ row: page.rowIds[0], column: 127, value: '42' }], uri(out), signal());
+  const saved = await readData(out, signal(), '0');
+  assert.equal(saved.rows[5][127], '42');
+  assert.equal(saved.rows[0][127], null);
 });

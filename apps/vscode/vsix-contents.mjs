@@ -15,10 +15,10 @@ export const sources = [
   'convert.cjs', 'parquet-edit.cjs', 'csv-edit.cjs', 'edit-copy.cjs', 'sources.cjs', 'sql-policy.cjs',
   'clipboard.cjs', 'csv.cjs', 'spreadsheet.cjs', 'save-file.cjs', 'scratch.cjs', 'inspection.cjs', 'report.cjs',
   'README.md', 'LICENSE.txt', 'NATIVE_NOTICES.txt', 'runtime/duckdb.cjs', 'media/icon.png', 'media/goose-parade.svg',
-  'media/messages.js', 'media/column-completion.js', 'media/sql-context.js', 'media/sql-hints.js',
+  'media/messages.js', 'media/filter-values.js', 'media/column-completion.js', 'media/sql-context.js', 'media/sql-hints.js',
   'media/preview.css', 'media/preview.js', 'media/cell-editor.js', 'media/sql-editor.js',
   'media/sql-request.js', 'media/source-menu.js', 'media/inspection-view.js', 'media/virtual-rows.js',
-  'media/table-selection.js',
+  'media/cell-details.js', 'media/table-selection.js', 'media/column-widths.js',
 ];
 
 // Pin the reviewed runtime JS tree, including its exact relative names. New .js files

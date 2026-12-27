@@ -1,4 +1,4 @@
-const { withParquetOutput, describeColumns } = require('./reader.cjs');
+const { withParquetOutput, describeColumns, maxCellLength } = require('./reader.cjs');
 const { editableType } = require('./media/cell-editor.js');
 const { check, maxBytes, validateChanges, saveEditedCopy } = require('./edit-copy.cjs');
 
@@ -25,13 +25,30 @@ async function writeCopy(query, source, output, changes, file) {
 
   // Only quoted original names and internal aliases enter the projection.
   const aliases = columns.map((_, i) => 'c' + i);
+  const input = `read_parquet($1, hive_partitioning := false, file_row_number := true) AS src(${aliases.join(', ')}, seq)`;
+  // Check only the targeted original strings, including edits on other pages.
+  // DuckDB counts code points. Bound the read, then check UTF-16 units in JS.
+  const targets = [source];
+  const strings = [];
+  for (const column of patches.keys()) {
+    if (columns[column][1] !== 'VARCHAR') continue;
+    const ids = changes.filter(change => change.column === column)
+      .map(({ row }) => '$' + targets.push(BigInt(row)));
+    strings.push(`CASE WHEN seq IN (${ids.join(',')}) THEN left(c${column}, ${maxCellLength + 1}) END`);
+  }
+  if (strings.length) {
+    const ids = targets.slice(1).map((_, i) => '$' + (i + 2));
+    const originals = await query(`SELECT ${strings.join(',')} FROM ${input} WHERE seq IN (${ids.join(',')})`, targets);
+    check(originals.length === new Set(targets.slice(1)).size);
+    check(originals.every(row => row.every(value => value === null || value.length <= maxCellLength)));
+  }
   const select = columns.map(([name], i) => {
     const cases = patches.get(i);
     const expr = cases ? `CASE seq ${cases.join(' ')} ELSE c${i} END` : 'c' + i;
     return expr + ' AS "' + name.replaceAll('"', '""') + '"';
   });
   await query(`COPY (SELECT ${select.join(', ')}
-    FROM read_parquet($1, hive_partitioning := false, file_row_number := true) AS src(${aliases.join(', ')}, seq))
+    FROM ${input})
     TO ${output} (FORMAT PARQUET)`, params);
   const [[written]] = await query(`SELECT num_rows::VARCHAR FROM parquet_file_metadata(${output})`);
   const schema = await query(`DESCRIBE SELECT * FROM read_parquet(${output}, hive_partitioning := false)`);

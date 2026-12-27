@@ -3,12 +3,24 @@ const { copyFile, mkdtemp, readdir, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
+const binding = require.resolve('../runtime/duckdb.cjs');
+// The packaged network suite also runs these tests with a preloaded binding.
+const beforeImport = require.cache[binding];
 const { readData, readMetadata, readSqlHint, runSql, displayValue } = require('../reader.cjs');
+const afterImport = require.cache[binding];
 
 const fixtures = resolve(__dirname, '../../../.local/phase-0/parquet');
 const populated = join(fixtures, 'multiple-row-groups.parquet');
 const load = join(fixtures, 'load.parquet');
 const signal = () => new AbortController().signal;
+
+test('reader import defers DuckDB and preloading reuses the same module', () => {
+  assert.equal(afterImport, beforeImport);
+  const { loadRuntime } = require('../reader.cjs');
+  const loaded = loadRuntime();
+  assert.equal(loaded, require.cache[binding].exports);
+  assert.equal(loadRuntime(), loaded);
+});
 
 test('SQL hints can read names and types without returning rows and cap samples at 20', async () => {
   const schema = await readSqlHint(load, signal(), false);

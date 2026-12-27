@@ -12,7 +12,7 @@ const { fileError } = require('./save-file.cjs');
 const { saveCsv } = require('./csv.cjs');
 const { inspect } = require('./inspection.cjs');
 const { saveReport } = require('./report.cjs');
-const { pageSize, readData, readSqlHint, readMetadata, readSources, describeColumns, runSql, displayValue } = require('./reader.cjs');
+const { pageSize, loadRuntime, readData, readSqlHint, readMetadata, readSources, describeColumns, runSql, displayValue } = require('./reader.cjs');
 const { maxSqlLength, QueryError } = require('./sql-policy.cjs');
 const { saveRequest, watchReply, clearHistory } = require('./request-files.cjs');
 const { agentSettings, activeAgent, saveAgentSettings } = require('./agent-settings.cjs');
@@ -286,20 +286,22 @@ class DataEditor {
         } else show(target, 'ready', payload);
       } catch (error) {
         if (job.signal.aborted && job.signal.reason !== 'timeout') show(target, 'cancelled');
-        else show(target, 'error', undefined, job.signal.aborted ? 'timeout' : fileError(error, 'query'));
+        else if (!job.signal.aborted && target === 'data' && error instanceof QueryError && error.code === 'filter-type') {
+          show(target, 'error', error.filter, error.code);
+        } else show(target, 'error', undefined, job.signal.aborted ? 'timeout' : fileError(error, 'query'));
       } finally {
         clearTimeout(timer);
         active = undefined;
       }
     };
 
-    const copy = async (rows, protectFormulas) => {
+    const copy = async (rows, protectFormulas, partial) => {
       if (closed) return;
       const text = toTsv(rows, protectFormulas);
       if (text === undefined) return;
       try {
         await vscode.env.clipboard.writeText(text);
-        show('clipboard', 'copied');
+        show('clipboard', 'copied', partial === true);
       } catch {
         show('clipboard', 'error');
       }
@@ -532,7 +534,7 @@ class DataEditor {
         return;
       }
       if (message?.type === 'copy-table') {
-        void copy(message.rows, message.protectFormulas);
+        void copy(message.rows, message.protectFormulas, message.partial);
         return;
       }
       const parsed = request(message);
@@ -552,10 +554,17 @@ class DataEditor {
       hint?.abort('close');
     });
     webview.html = this.html(webview, ui);
+    // Let VS Code start the Webview before loading the native dependency.
+    // Only the normal data request opens a connection and reads the file.
+    setImmediate(() => {
+      if (closed) return;
+      try { loadRuntime(); } catch { /* The first real request reports load errors. */ }
+    });
   }
 
   html(webview, ui) {
     const nonce = randomBytes(18).toString('base64');
+    const filterScript = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'filter-values.js'));
     const messages = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'messages.js'));
     const script = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'preview.js'));
     const inspectionView = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'inspection-view.js'));
@@ -565,7 +574,9 @@ class DataEditor {
     const sqlHints = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'sql-hints.js'));
     const sqlRequest = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'sql-request.js'));
     const sqlEditor = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'sql-editor.js'));
+    const columnWidths = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'column-widths.js'));
     const virtualRows = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'virtual-rows.js'));
+    const cellDetails = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'cell-details.js'));
     const cellEditor = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'cell-editor.js'));
     const selection = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'table-selection.js'));
     const styles = webview.asWebviewUri(vscode.Uri.joinPath(this.media, 'preview.css'));
@@ -731,6 +742,18 @@ class DataEditor {
           <span id="data-range" class="table-summary" role="status"></span>
         </div>
         <button id="clear-view" type="button" hidden>${ui.reset}</button>
+        <div id="wrap-option" role="group" aria-label="${ui.displayColumn}" hidden>
+          <span id="display-column"></span>
+          <button id="wrap-cells" type="button" aria-pressed="false" aria-describedby="display-column" disabled><span class="mode-icon" aria-hidden="true"></span>${ui.wrapCells}</button>
+          <button id="clip-cells" type="button" aria-pressed="false" aria-describedby="display-column" disabled><span class="mode-icon clip" aria-hidden="true"></span>${ui.clipCells}</button>
+          <button id="display-all" type="button" popovertarget="display-menu" title="${ui.displayAll}" aria-label="${ui.displayAll}" disabled>▾</button>
+          <div id="display-menu" class="copy-menu" popover>
+            <div class="copy-note">${ui.displayAll}</div>
+            <button id="wrap-all" type="button"><span class="mode-icon" aria-hidden="true"></span>${ui.wrapCells}</button>
+            <button id="clip-all" type="button"><span class="mode-icon clip" aria-hidden="true"></span>${ui.clipCells}</button>
+          </div>
+        </div>
+        <button id="show-details" type="button" aria-controls="cell-details" aria-expanded="false" disabled hidden>${ui.cellDetails}</button>
         <button id="edit-start" type="button" hidden>
           <svg class="line-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10-5 1zM11 5l4 4"/></svg>${ui.editCells}
         </button>
@@ -771,6 +794,7 @@ class DataEditor {
           </div>
         </div>
       </div>
+      <div id="width-guide" aria-hidden="true" hidden></div>
       <div id="column-menu" class="copy-menu" popover role="group" aria-labelledby="column-name">
         <strong id="column-name"></strong>
         <div class="sort-options">
@@ -778,20 +802,59 @@ class DataEditor {
           <button type="button" data-sort="desc">${ui.desc}</button>
           <button type="button" data-sort="">${ui.clearSort}</button>
         </div>
+        <div id="width-controls" hidden>
+          <label id="width-label" for="column-width">${ui.columnWidth}</label>
+          <div class="width-actions">
+            <input id="column-width" type="number" required min="64" max="1024" step="1"
+              aria-labelledby="column-name width-label" aria-describedby="width-hint width-error">
+            <span>px</span>
+            <button id="apply-width" type="button">${ui.applyWidth}</button>
+          </div>
+          <small id="width-hint"></small>
+          <div id="width-error" role="alert"></div>
+          <button id="reset-width" type="button">${ui.resetWidth}</button>
+        </div>
         <label for="operator">${ui.filter}</label>
         <select id="operator">
           <option value="contains">${ui.contains}</option><option value="eq">${ui.equals}</option><option value="ne">${ui.notEqual}</option>
+          <optgroup id="multi-options" label="${ui.multipleValues}">
+            <option value="in">${ui.equalsAny}</option>
+            <option value="contains-any">${ui.containsAny}</option>
+            <option value="contains-all">${ui.containsAll}</option>
+          </optgroup>
+          <option id="regex-option" value="regex">${ui.regexMatch}</option>
           <option value="gt">${ui.greater}</option><option value="gte">${ui.atLeast}</option>
           <option value="lt">${ui.less}</option><option value="lte">${ui.atMost}</option>
           <option value="null">${ui.isNull}</option><option value="present">${ui.notNull}</option>
         </select>
         <input id="filter-value" aria-label="${ui.filterValue}" placeholder="${ui.enterValue}" maxlength="512">
+        <div id="multi-filter" hidden>
+          <textarea id="filter-values" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"
+            aria-label="${ui.multipleValues}" aria-describedby="filter-hint filter-count filter-error" placeholder="${ui.pasteValues}"></textarea>
+          <small id="filter-hint">${ui.filterHint}</small>
+          <div id="filter-count" role="status"></div>
+        </div>
+        <div id="regex-filter" hidden>
+          <input id="filter-pattern" type="text" spellcheck="false" autocapitalize="off" autocomplete="off"
+            aria-label="${ui.regexMatch}" aria-describedby="regex-hint filter-error" placeholder="^ABC[0-9]{8}$">
+          <small id="regex-hint">${ui.regexHint}</small>
+        </div>
+        <div id="filter-error" role="alert"></div>
         <div class="filter-actions">
           <button id="clear-filter" type="button">${ui.clearFilter}</button><button id="apply-filter" type="button">${ui.apply}</button>
         </div>
       </div>
       <p id="empty" hidden>${ui.noRows}</p>
       <div class="scroll"><table id="preview" aria-label="${ui.preview}"></table></div>
+      <section id="cell-details" aria-label="${ui.cellDetails}" hidden>
+        <div class="detail-actions">
+          <strong id="detail-position" role="status"></strong>
+          <button id="detail-copy" type="button" aria-describedby="detail-hint" disabled>${ui.copyFullCell}</button>
+          <button id="detail-close" type="button">${ui.closeDetails}</button>
+        </div>
+        <div id="detail-hint"></div>
+        <div id="detail-value" role="region" tabindex="0" aria-labelledby="detail-position"></div>
+      </section>
     </section>
     <section id="schema" role="tabpanel" aria-labelledby="schema-tab" tabindex="0" hidden>
       <div id="schema-actions" class="table-actions" hidden></div>
@@ -933,6 +996,7 @@ class DataEditor {
     </section>
   </main>
   <script nonce="${nonce}" src="${messages}"></script>
+  <script nonce="${nonce}" src="${filterScript}"></script>
   <script nonce="${nonce}" src="${inspectionView}"></script>
   <script nonce="${nonce}" src="${sourceMenu}"></script>
   <script nonce="${nonce}" src="${sqlContext}"></script>
@@ -940,6 +1004,8 @@ class DataEditor {
   <script nonce="${nonce}" src="${completion}"></script>
   <script nonce="${nonce}" src="${sqlRequest}"></script>
   <script nonce="${nonce}" src="${sqlEditor}"></script>
+  <script nonce="${nonce}" src="${columnWidths}"></script>
+  <script nonce="${nonce}" src="${cellDetails}"></script>
   <script nonce="${nonce}" src="${virtualRows}"></script>
   <script nonce="${nonce}" src="${selection}"></script>
   <script nonce="${nonce}" src="${cellEditor}"></script>

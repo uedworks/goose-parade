@@ -4,10 +4,11 @@ const os = require('node:os');
 const { createScratch, removeScratch } = require('./scratch.cjs');
 const { join } = require('node:path');
 const { decodeCsv } = require('./encoding.cjs');
-const { DuckDBInstance, DuckDBTypeId } = require('./runtime/duckdb.cjs');
 const { asciiLower, checkedSql, QueryError } = require('./sql-policy.cjs');
 
 const { validName, csvOptions, delimiters } = require('./sources.cjs');
+
+const { filterValues } = require('./media/filter-values.js');
 
 const pageSize = 100;
 const maxCellLength = 4000;
@@ -37,6 +38,20 @@ function displayValue(value) {
   const text = valueText(value);
   if (text === null) return null;
   return text.length > maxCellLength ? `${text.slice(0, maxCellLength)}…` : text;
+}
+
+// Track actual truncation separately from a literal ellipsis or CSS clipping.
+function parquetPreview(rows) {
+  const shortened = {};
+  const values = rows.map((row, index) => row.map((value, column) => {
+    const text = valueText(value);
+    if (text === null || text.length <= maxCellLength) return text;
+    (shortened[index] ??= {})[column] = true;
+    const last = text.charCodeAt(maxCellLength - 1);
+    const end = last >= 0xd800 && last <= 0xdbff ? maxCellLength - 1 : maxCellLength;
+    return text.slice(0, end) + '…';
+  }));
+  return { rows: values, shortened };
 }
 
 function paging(requested, total) {
@@ -169,8 +184,14 @@ async function withSources(files, signal, operation) {
   }
 }
 
+// Loading the native module does not open a database or touch a source file.
+function loadRuntime() {
+  return require('./runtime/duckdb.cjs');
+}
+
 async function withConnection(paths, versions, signal, operation, output) {
   signal.throwIfAborted();
+  const { DuckDBInstance, DuckDBTypeId } = loadRuntime();
   const instance = await DuckDBInstance.create(':memory:', {
     autoload_known_extensions: 'false',
     autoinstall_known_extensions: 'false',
@@ -273,13 +294,15 @@ async function footer(query, file) {
 const comparisons = new Map([['eq', '='], ['ne', '<>'], ['lt', '<'], ['lte', '<='], ['gt', '>'], ['gte', '>=']]);
 
 // Use internal aliases only. Neither file column names nor filter text become SQL syntax.
-function dataView(columns, source, options, scan, trackRows) {
+async function dataView(columns, source, options, scan, trackRows, csv, query) {
   const valid = (index) => Number.isInteger(index) && index >= 0 && index < columns.length;
   const invalid = () => { throw new QueryError('column'); };
   if (!options || !Array.isArray(options.filters) || options.filters.length > columns.length) invalid();
   const { filters, sort } = options;
   const values = [source];
   const seen = new Set();
+  const checks = [];
+  const patterns = [];
   const terms = filters.map((filter) => {
     if (!valid(filter?.column) || seen.has(filter.column)) invalid();
     const { column, op, value } = filter;
@@ -287,8 +310,29 @@ function dataView(columns, source, options, scan, trackRows) {
     const name = `c${column}`;
     if (op === 'null') return `${name} IS NULL`;
     if (op === 'present') return `${name} IS NOT NULL`;
+    const list = filterValues(op, value);
+    if (list) {
+      if (csv || list.error) invalid();
+      const params = list.items.map(item => '$' + values.push(item.value));
+      if (op === 'in') {
+        if (columns[column][1] !== 'VARCHAR') checks.push({ column, name, items: list.items });
+        return `${name} IN (${params.map(p => `cast_to_type(${p}, ${name})`).join(', ')})`;
+      }
+      const text = `lower(${name}::VARCHAR)`;
+      if (op === 'contains-all') {
+        return '(' + params.map(p => `contains(${text}, lower(${p}))`).join(' AND ') + ')';
+      }
+      // Escape each literal before joining. Scan the cell once even for a long list.
+      const pattern = params.map(p => `regexp_escape(lower(${p}))`).join(" || '|' || ");
+      return `regexp_matches(${text}, ${pattern})`;
+    }
     if (typeof value !== 'string' || value.length > 512 || value.includes('\0')) invalid();
     const param = `$${values.push(value)}`;
+    if (op === 'regex') {
+      if (csv || !value || /[\r\n]/.test(value)) invalid();
+      patterns.push(value);
+      return `regexp_matches(${name}::VARCHAR, ${param})`;
+    }
     if (op === 'contains') return `contains(lower(${name}::VARCHAR), lower(${param}))`;
     if (!comparisons.has(op)) invalid();
     return `${name} ${comparisons.get(op)} cast_to_type(${param}, ${name})`;
@@ -296,6 +340,27 @@ function dataView(columns, source, options, scan, trackRows) {
   const aliases = columns.map((_, i) => 'c' + i);
   if (trackRows) aliases.push('seq');
   const from = `${scan} AS src(${aliases.join(',')})`;
+  // Validate even on empty files. TRY returns NULL for an invalid pattern,
+  // whereas both true and false are valid matches against the empty string.
+  if (patterns.length) {
+    const tests = patterns.map((_, i) => `TRY(regexp_matches('', $${i + 1}))`);
+    const [results] = await query('SELECT ' + tests.join(', '), patterns);
+    if (results.includes(null)) throw new QueryError('filter-regex');
+  }
+  // A typed NULL row keeps casts independent of the file's row count and
+  // predicate order. Only return validity flags, never raw conversion errors.
+  for (const { column, name, items } of checks) {
+    const casts = items.map((_, i) => `TRY(cast_to_type($${i + 2}, ${name})) IS NULL`);
+    const [failed] = await query(`SELECT ${casts.join(', ')}
+      FROM (SELECT 1) AS dummy LEFT JOIN (SELECT ${name} FROM ${from} LIMIT 0) AS typed ON true`,
+      [source, ...items.map(item => item.value)]);
+    const bad = failed.indexOf(true);
+    if (bad >= 0) {
+      const error = new QueryError('filter-type');
+      error.filter = { column, line: items[bad].line };
+      throw error;
+    }
+  }
   const where = terms.length ? ' WHERE ' + terms.join(' AND ') : '';
   let select = `SELECT * FROM ${from}${where}`;
   if (sort != null) {
@@ -367,11 +432,27 @@ function readData(file, signal, requestedPage, options = { filters: [] }) {
     const trackRows = typeof file !== 'string' && (csv ? csv.allText : described.every((column) => column.canCopy));
     const input = !trackRows ? scan : csv ? scan + ' WITH ORDINALITY'
       : 'read_parquet($1, hive_partitioning := false, file_row_number := true)';
-    const { values, select, count } = dataView(described, source, options, input, trackRows);
-    const matchCount = count ? (await query(count, values))[0][0] : rowCount;
-    const { index, offset, hasPrevious, hasNext } = paging(requestedPage, matchCount);
-    const rows = await query(`${select} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+    const { values, select, count } = await dataView(described, source, options, input, trackRows, csv, query);
+    const readPage = offset => query(`${select} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
       [...values, pageSize, offset]);
+    // Later pages need the count first to clamp an out-of-range request.
+    const first = !csv && requestedPage === '0' && options.filters.some(({ op }) =>
+      op === 'in' || op === 'contains' || op === 'contains-any' || op === 'contains-all' || op === 'regex')
+      ? await readPage(0n) : undefined;
+    let matchCount = rowCount;
+    if (first && first.length < pageSize) {
+      matchCount = String(first.length);
+    } else if (first && trackRows && options.sort == null) {
+      // With insertion order preserved, the last physical row ends a fully
+      // counted prefix. A sorted page cannot provide this boundary.
+      const last = BigInt(first.at(-1).at(-1));
+      const [[remaining]] = await query(`${count} AND seq > $${values.length + 1}`, [...values, last]);
+      matchCount = String(BigInt(first.length) + BigInt(remaining));
+    } else if (count) {
+      [[matchCount]] = await query(count, values);
+    }
+    const { index, offset, hasPrevious, hasNext } = paging(requestedPage, matchCount);
+    const rows = first ?? await readPage(offset);
     return {
       rowCount, matchCount, fileSize, index, hasPrevious, hasNext,
       ...(csv ? { csv } : {}),
@@ -381,7 +462,7 @@ function readData(file, signal, requestedPage, options = { filters: [] }) {
       } : {}),
       offset: String(offset),
       columns: described.map(([name, type, nullable]) => ({ name, type, nullable })),
-      rows: rows.map((row) => row.map(displayValue)),
+      ...(csv ? { rows: rows.map((row) => row.map(displayValue)) } : parquetPreview(rows)),
     };
   });
 }
@@ -465,4 +546,4 @@ function runSql(input, signal, sql) {
   }
 }
 
-module.exports = { pageSize, withCsvRows, verifySourceRevision, sourceRevision, withParquetOutput, readSources, sourceScan, describeColumns, readData, readSqlHint, readMetadata, runSql, displayValue };
+module.exports = { pageSize, maxCellLength, loadRuntime, withCsvRows, verifySourceRevision, sourceRevision, withParquetOutput, readSources, sourceScan, describeColumns, readData, readSqlHint, readMetadata, runSql, displayValue };

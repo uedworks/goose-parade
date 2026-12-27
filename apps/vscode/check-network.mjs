@@ -61,7 +61,9 @@ try {
     const assert = require('node:assert/strict');
     const { resolve } = require('node:path');
     process.env.GOOSE_PARADE_TEST_LINK_DIR = resolve('.local/hardlink');
-    require('./apps/extension/runtime/duckdb.cjs');
+    const { loadRuntime } = require('./apps/extension/reader.cjs');
+    assert.equal(require.cache[require.resolve('./apps/extension/runtime/duckdb.cjs')], undefined);
+    loadRuntime();
     const loaded = process.report.getReport().sharedObjects;
     for (const file of ['duckdb.node', 'libduckdb.dylib']) {
       assert.ok(loaded.includes(resolve('apps/extension/runtime/node_modules/@duckdb/node-bindings-darwin-arm64', file)), file);

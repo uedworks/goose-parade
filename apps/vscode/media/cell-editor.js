@@ -68,6 +68,7 @@ class CellEditor {
     this.changes = new Map();
     this.history = [];
     this.dialog = element('edit-dialog');
+    this.dialog.onclose = () => { this.cell = undefined; };
     this.value = element('edit-value');
     this.isNull = element('edit-null');
     this.result = element('edit-result');
@@ -149,7 +150,8 @@ class CellEditor {
   open({ row, column }) {
     if (!this.active || this.busy || !this.page.rows[row]) return;
     const value = this.selection.rows[row][column];
-    if (value !== null && (value.length > 4000 || value.includes('\0') || (!this.page.csv && value.includes('\r')))) {
+    if (this.page.shortened?.[row]?.[column] ||
+        (value !== null && (value.length > 4000 || value.includes('\0') || (!this.page.csv && value.includes('\r'))))) {
       this.setResult('error', ui.editLong);
       return;
     }
@@ -158,7 +160,7 @@ class CellEditor {
     element('edit-label').textContent = this.page.csv ? ui.csvEditLabel(field.name, sourceRow)
       : ui.editLabel(field.name, field.type, sourceRow);
     element('edit-error').textContent = '';
-    this.cell = { row, column };
+    this.cell = { row, column, page: this.page, id: this.page.rowIds[row] };
     this.value.value = value ?? '';
     this.value.disabled = false;
     this.isNull.checked = value === null;
@@ -168,7 +170,17 @@ class CellEditor {
   }
 
   apply() {
-    const { row, column } = this.cell;
+    if (!this.dialog.open || !this.cell) return;
+    const { row, column, page, id } = this.cell;
+    if (!this.active || this.busy || this.page !== page || page.revision !== this.revision ||
+        page.rowIds[row] !== id) {
+      this.dialog.close();
+      return;
+    }
+    if (this.page.shortened?.[row]?.[column]) {
+      element('edit-error').textContent = ui.editLong;
+      return;
+    }
     const key = this.key(row, column);
     let value = this.isNull.checked ? null : this.value.value;
     // HTML textareas normalize line endings. Applying an untouched CSV field must be a no-op.
@@ -196,7 +208,7 @@ class CellEditor {
       this.repaint();
     }
     this.dialog.close();
-    this.selection.focus(this.cell, true);
+    this.selection.focus({ row, column }, true);
   }
 
   undo() {
@@ -221,10 +233,17 @@ class CellEditor {
     this.setResult();
     const body = this.selection.body;
     body.values = this.rows(this.page);
+    if (body.wide) {
+      body.width = 0;
+      body.windowStart = undefined;
+      body.render();
+      this.refresh();
+      return;
+    }
     for (const row of body.body.rows) {
       for (const cell of row.cells) {
         const value = body.values[row.dataset.index][cell.cellIndex];
-        cell.textContent = value ?? 'NULL';
+        cell.textContent = body.cellText(value, cell.cellIndex);
         cell.classList.toggle('null', value === null);
       }
     }

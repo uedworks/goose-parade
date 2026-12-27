@@ -20,11 +20,21 @@ Back up important data and open only files you trust.
 - **CSV** — Right-click the file and choose **Open With… → GOOSE PARADE**. For Japanese text that looks garbled, try **Shift_JIS (CP932)**.
 - **Binary warning on first launch?** On Windows, this can happen when you start VS Code with a Parquet file in a new profile. Right-click the warning tab and choose **Reopen Editor With… → GOOSE PARADE**. No restart or change of default editor is needed. Use **Ctrl+O** to open another file once VS Code is running.
 
-**Updating from v0.12.2?** The new default is **Auto**. If you never set a language, new tabs open in Japanese when VS Code is in Japanese and in English otherwise. To keep using Japanese, choose **日本語** under `goose-parade.language` in Settings. Existing **English** or **日本語** choices are preserved. Changing the setting leaves open tabs as they are.
+**Language** follows VS Code by default. Choose **日本語** or **English** in `goose-parade.language` to override it for new tabs.
 
 ## Explore the whole file
 
 **Data** shows 100 rows per page. Filters and sorting apply across the file. Check column types in **Schema**, look for missing or duplicate values in **Profile**, or use **Compare** to see what changed between two files.
+
+### Read and filter Parquet columns
+
+- Select a cell or column header and choose **Single line** to scan IDs or **Wrap text** to compare long values. Wrapping is the default. Use **Apply to entire table** to change all columns.
+- Drag the right edge of a column header to resize it. Double-click the edge to restore automatic width.
+- Open **Cell details** to read the selected value with its line breaks. The preview holds up to 4,000 UTF-16 code units per cell. If a value was truncated on load, the panel shows a warning and disables copying the full value.
+- In a column filter, paste one value per line. **Equals any of** and **Contains any of** accept up to 100 distinct values. **Contains all of** accepts up to 10.
+- Choose **Matches regular expression** to find patterns such as `^ORD-[0-9]+$`. Matching uses RE2 and is case-sensitive by default. Prefix the pattern with `(?i)` to ignore case.
+
+These controls are available in the Parquet **Data** tab. Filters search the source values even when the preview is shortened.
 
 ### Query with SQL
 

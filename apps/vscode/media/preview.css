@@ -195,6 +195,8 @@ table {
 }
 
 #preview, #sql-result, #sql-source { min-width: 100%; }
+/* Stretching a short table to fill the viewport overrides the 32rem cap. */
+#preview.parquet { min-width: 0; }
 
 th, td {
   border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border));
@@ -227,6 +229,58 @@ th + th { border-inline-start: 1px solid var(--vscode-panel-border); }
 tbody tr:hover td:not([aria-selected="true"]) { background-color: var(--vscode-toolbar-hoverBackground); }
 .vscode-light tbody tr:hover td:not([aria-selected="true"]) { background-color: #fff8ed; }
 td { font-family: var(--vscode-editor-font-family); }
+#wrap-option:not([hidden]) { display: inline-flex; align-items: center; gap: 2px; }
+#display-column {
+  width: min(6rem, 14vw);
+  margin-right: 0.3rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: end;
+}
+#wrap-option > button { display: inline-flex; align-items: center; gap: 0.3rem; padding-inline: 0.45rem; }
+#wrap-option button .mode-icon { width: 1rem; height: 1rem; }
+#wrap-option > button[aria-pressed="true"] {
+  color: var(--vscode-textLink-foreground);
+  border-color: currentColor;
+  background: var(--vscode-toolbar-activeBackground);
+}
+.mode-icon {
+  display: inline-block;
+  vertical-align: middle;
+  background: currentColor;
+  clip-path: polygon(0 10%,100% 10%,100% 21%,0 21%,0 42%,76% 42%,93% 50%,100% 68%,94% 84%,78% 92%,48% 92%,48% 100%,29% 86%,48% 70%,48% 80%,76% 80%,85% 76%,88% 67%,83% 57%,75% 54%,0 54%);
+}
+.mode-icon.clip {
+  clip-path: none;
+  background: linear-gradient(currentColor 0 0) left center / 47% 12% no-repeat,
+    radial-gradient(circle, currentColor 36%, transparent 41%) right center / 16% 30% repeat-x;
+}
+#preview th:not(.manual-width) .column-name {
+  display: block;
+  padding-right: calc(0.9rem + 29px);
+}
+#preview th .mode-icon {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  right: calc(1.6rem + 10px);
+  transform: translateY(-50%);
+  cursor: pointer;
+  opacity: 0.85;
+}
+/* Changing overflow on every cell makes wide tables expensive to reflow. */
+#preview.parquet td { overflow: clip; vertical-align: top; }
+#preview td.single-line {
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+#preview td.shortened::before {
+  content: '✂';
+  margin-inline-end: 0.4em;
+  color: var(--vscode-textLink-foreground);
+}
 .null { color: var(--vscode-descriptionForeground); font-style: italic; }
 
 table[role="grid"] { user-select: none; }
@@ -592,7 +646,13 @@ table[role="grid"] td:focus-visible {
 .sort-options, .filter-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: space-between; }
 .filter-actions { justify-content: flex-end; }
 #column-menu label { border-top: 1px solid var(--vscode-panel-border); padding: 0.55rem 0.35rem 0; }
-#column-menu :is(select, input) {
+#filter-values { resize: vertical; min-height: 4rem; max-height: 35vh; }
+#column-menu #filter-pattern { font-family: var(--vscode-editor-font-family); }
+#filter-hint, #regex-hint { color: var(--vscode-descriptionForeground); }
+#filter-error:empty { display: none; }
+#filter-count { font-variant-numeric: tabular-nums; }
+#filter-error { color: var(--vscode-errorForeground); }
+#column-menu :is(select, input, textarea) {
   box-sizing: border-box;
   width: 100%;
   color: var(--vscode-input-foreground);
@@ -614,11 +674,14 @@ table[role="grid"] td:focus-visible {
   overflow-anchor: none;
 }
 #data .scroll.virtual { height: max(12rem, calc(100vh - 11.5rem)); }
+/* Reserve the vertical scrollbar before measuring the first column window.
+   Otherwise mounting the rows narrows the viewport and rebuilds them. */
+#data .scroll.virtual:has(> #preview.parquet) { scrollbar-gutter: stable; }
 #sql .scroll.virtual { height: max(10rem, calc(100vh - 25rem)); }
 .virtual thead { position: sticky; top: 0; z-index: 1; }
 .virtual tbody::before, .virtual tbody::after { content: ''; display: table-row; }
-.virtual tbody::before { height: var(--before); }
-.virtual tbody::after { height: var(--after); }
+.virtual tbody::before { height: attr(data-before px, 0px); }
+.virtual tbody::after { height: attr(data-after px, 0px); }
 
 #csv-options:not([hidden]) {
   display: flex;
@@ -970,4 +1033,79 @@ dialog {
 }
 :is(#run, #profile-run, #compare-run, #edit-save, #edit-apply, #formula-save, #convert-save, #settings-save, #request-attach, #reply-apply, #edit-discard):enabled:hover {
   background: var(--vscode-button-hoverBackground);
+}
+
+/* Parquet column widths */
+#preview.parquet th { position: relative; }
+#preview.sized { min-width: 0; }
+#preview .manual-width {
+  box-sizing: border-box;
+  width: var(--column-width);
+  min-width: var(--column-width);
+  max-width: var(--column-width);
+  overflow: hidden;
+}
+#preview th.manual-width {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-inline: 5px calc(1.6rem + 26px);
+}
+#preview.parquet .column-options {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+}
+.width-grip {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.width-grip:hover { background: var(--vscode-focusBorder); }
+#width-guide {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10;
+  border-left: 2px solid var(--vscode-focusBorder);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  line-height: 1.8rem;
+  padding-inline: 0.4rem;
+  background: linear-gradient(var(--vscode-button-background) 1.8rem, transparent 1.8rem);
+  color: var(--vscode-button-foreground);
+}
+#width-guide.right-edge {
+  transform: translateX(-100%);
+  border-left: 0;
+  border-right: 2px solid var(--vscode-focusBorder);
+}
+#width-controls:not([hidden]) { display: grid; gap: 0.3rem; }
+.width-actions { display: flex; align-items: center; gap: 0.5rem; }
+#column-menu #column-width { min-width: 5rem; width: 7rem; }
+#width-hint { color: var(--vscode-descriptionForeground); padding-inline: 0.35rem; }
+#width-error { color: var(--vscode-errorForeground); }
+#width-error:empty { display: none; }
+
+/* Keep the pager steady when a longer page range pushes Copy to a new line. */
+html:has(#preview.parquet) { scrollbar-gutter: stable; }
+#data-actions { column-gap: 0.5rem; }
+#data-actions .paging { align-self: flex-start; }
+#data .scroll:has(+ #cell-details:not([hidden])) {
+  max-height: max(9rem, calc(100vh - 19rem - 22vh));
+}
+#cell-details { border-top: 1px solid var(--vscode-panel-border); padding-top: 0.4rem; }
+.detail-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+#detail-position { flex: 1 1 12rem; overflow-wrap: anywhere; }
+#detail-hint { color: var(--vscode-descriptionForeground); font-size: 0.9em; margin-block: 0.25rem; }
+#detail-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  height: 22vh;
+  user-select: text;
+  background: var(--vscode-textCodeBlock-background);
+  padding: 0.4rem 0.6rem;
 }
